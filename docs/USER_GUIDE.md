@@ -714,6 +714,8 @@ b9s reads `~/.config/b9s/config.yaml`, or `$XDG_CONFIG_HOME/b9s/config.yaml`. Ev
 ui:
   board_epics: rail       # rail or rows; v switches
   date_order: auto        # auto, dmy or mdy: day or month first in dates (T)
+  filter: ready           # all, open, closed or ready: the status filter at start (a, o, C, r)
+  headless: false         # true starts with the header hidden; H or Ctrl-E toggles it
   sort:
     field: created      # priority, created, updated, title, status, type, deps, pagerank or deferred
     direction: desc     # asc or desc; leave out for the field's natural order

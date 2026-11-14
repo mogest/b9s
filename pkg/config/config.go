@@ -33,8 +33,9 @@ type UIConfig struct {
 	DefaultView string            `yaml:"default_view,omitempty"` // list, tree, board, split
 	BoardEpics  string            `yaml:"board_epics,omitempty"`  // rail or rows; v switches at runtime
 	SplitRatio  float64           `yaml:"split_ratio,omitempty"`  // Default split pane ratio (0.2-0.8)
-	Headless    bool              `yaml:"headless,omitempty"`     // Compact header mode
+	Headless    bool              `yaml:"headless,omitempty"`     // Start with the header hidden; H or Ctrl-E toggles it
 	Sort        SortConfig        `yaml:"sort,omitempty"`         // Tree sort applied at startup
+	Filter      string            `yaml:"filter,omitempty"`       // all, open, closed or ready, applied at startup
 	DateOrder   DateOrder         `yaml:"date_order,omitempty"`   // auto, dmy or mdy for absolute dates
 }
 

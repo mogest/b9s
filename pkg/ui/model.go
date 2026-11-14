@@ -1288,6 +1288,13 @@ func (m Model) WithConfig(cfg config.Config, projectName, projectPath string) Mo
 		m.activity.SetIdleInterval(cfg.RefreshIdlePollInterval())
 	}
 	m.tree.SetSort(sortFromConfig(cfg.UI.Sort))
+	m.pickerVisible = !cfg.UI.Headless
+	switch cfg.UI.Filter {
+	case "open", "closed", "ready":
+		m.currentFilter = cfg.UI.Filter
+		m.applyFilter()
+		m.tree.ApplyFilter(m.currentFilter)
+	}
 	m.activeProjectName = projectName
 	m.activeProjectPath = projectPath
 	beadsDir, _ := projectBeadsDir(projectPath)

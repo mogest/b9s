@@ -62,3 +62,30 @@ func TestConfigSortFieldNamesMatchTreeSortFields(t *testing.T) {
 		}
 	}
 }
+
+func TestWithConfigAppliesConfiguredFilter(t *testing.T) {
+	issues := []model.Issue{
+		{ID: "a", Title: "Alpha", Status: model.StatusOpen, IssueType: model.TypeTask},
+		{ID: "b", Title: "Beta", Status: model.StatusDeferred, IssueType: model.TypeTask},
+	}
+	cfg := config.DefaultConfig()
+	cfg.UI.Filter = "ready"
+	m := ui.NewModel(issues, "").WithConfig(cfg, "p", t.TempDir())
+
+	if got := m.FilteredIssues(); len(got) != 1 || got[0].ID != "a" {
+		t.Fatalf("filtered issues = %v, want only a", got)
+	}
+	if m.TreeNodeCount() != 1 {
+		t.Fatalf("tree nodes = %d, want 1", m.TreeNodeCount())
+	}
+}
+
+func TestWithConfigHeadlessHidesHeader(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.UI.Headless = true
+	m := ui.NewModel(defaultSortIssues(), "").WithConfig(cfg, "p", t.TempDir())
+
+	if m.PickerVisible() {
+		t.Fatal("header visible, want hidden")
+	}
+}
