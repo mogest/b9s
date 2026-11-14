@@ -561,6 +561,7 @@ type Model struct {
 	helpSearching        bool            // True while Ctrl+S search input in the help overlay takes keys
 	helpSearchInput      textinput.Model // Query filtering the help overlay's shortcut rows
 	showQuitConfirm      bool
+	quitWithoutConfirm   bool
 	issueConfirm         issueConfirmation
 	showDBHealth         bool           // True when database health popup is visible
 	dbHealth             DatabaseHealth // Cached result of the last health check
@@ -1289,6 +1290,7 @@ func (m Model) WithConfig(cfg config.Config, projectName, projectPath string) Mo
 	}
 	m.tree.SetSort(sortFromConfig(cfg.UI.Sort))
 	m.pickerVisible = !cfg.UI.Headless
+	m.quitWithoutConfirm = cfg.UI.ConfirmQuit != nil && !*cfg.UI.ConfirmQuit
 	switch cfg.UI.Filter {
 	case "open", "closed", "ready":
 		m.currentFilter = cfg.UI.Filter
@@ -2838,7 +2840,9 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 					m.clearAllFilters()
 					return m, nil
 				}
-				// No filters active - show quit confirmation
+				if m.quitWithoutConfirm {
+					return m, tea.Quit
+				}
 				m.showQuitConfirm = true
 				m.focused = focusQuitConfirm
 				return m, nil

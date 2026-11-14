@@ -145,7 +145,8 @@ The sort fields are priority, created, updated, title, status, type, deps, pager
 | `:update` | Open the update confirmation when a newer b9s release is available |
 
 `Esc` closes a tree popup first, then leaves occur or XRay, then clears the
-query and remaining filters. With no active mode or filter, it asks to quit.
+query and the label and assignee filters. The status filter stays. With nothing
+left to clear, it asks to quit, or quits when `ui.confirm_quit` is false.
 The flat layout stays on `t` (ADR 0027). Backtick opens the tutorial.
 
 ## Detail pane
@@ -716,6 +717,7 @@ ui:
   date_order: auto        # auto, dmy or mdy: day or month first in dates (T)
   filter: ready           # all, open, closed or ready: the status filter at start (a, o, C, r)
   headless: false         # true starts with the header hidden; H or Ctrl-E toggles it
+  confirm_quit: true      # false quits on the last Esc without asking
   sort:
     field: created      # priority, created, updated, title, status, type, deps, pagerank or deferred
     direction: desc     # asc or desc; leave out for the field's natural order

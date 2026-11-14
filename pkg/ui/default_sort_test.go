@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/vanderheijden86/b9s/pkg/config"
 	"github.com/vanderheijden86/b9s/pkg/model"
 	"github.com/vanderheijden86/b9s/pkg/ui"
@@ -87,5 +88,22 @@ func TestWithConfigHeadlessHidesHeader(t *testing.T) {
 
 	if m.PickerVisible() {
 		t.Fatal("header visible, want hidden")
+	}
+}
+
+func TestWithConfigConfirmQuitFalseQuitsOnEsc(t *testing.T) {
+	confirm := false
+	cfg := config.DefaultConfig()
+	cfg.UI.ConfirmQuit = &confirm
+	m := ui.NewModel(defaultSortIssues(), "").WithConfig(cfg, "p", t.TempDir())
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+
+	_, cmd := next.(ui.Model).Update(tea.KeyMsg{Type: tea.KeyEsc})
+
+	if cmd == nil {
+		t.Fatal("Esc returned no command, want quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("Esc did not quit")
 	}
 }

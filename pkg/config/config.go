@@ -36,6 +36,7 @@ type UIConfig struct {
 	Headless    bool              `yaml:"headless,omitempty"`     // Start with the header hidden; H or Ctrl-E toggles it
 	Sort        SortConfig        `yaml:"sort,omitempty"`         // Tree sort applied at startup
 	Filter      string            `yaml:"filter,omitempty"`       // all, open, closed or ready, applied at startup
+	ConfirmQuit *bool             `yaml:"confirm_quit,omitempty"` // false quits on the last Esc without asking
 	DateOrder   DateOrder         `yaml:"date_order,omitempty"`   // auto, dmy or mdy for absolute dates
 }
 
