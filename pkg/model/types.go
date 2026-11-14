@@ -208,6 +208,7 @@ const (
 	TypeEpic      IssueType = "epic"
 	TypeChore     IssueType = "chore"
 	TypeMilestone IssueType = "milestone"
+	TypeGate      IssueType = "gate"
 )
 
 // IsValid returns true if the issue type is non-empty.

@@ -1563,10 +1563,7 @@ func (t *TreeModel) passesScopeFilters(issue *model.Issue) bool {
 	case "closed":
 		return isClosedLikeStatus(issue.Status)
 	case "ready":
-		if isClosedLikeStatus(issue.Status) || issue.Status == model.StatusBlocked || issue.Status == model.StatusDeferred {
-			return false
-		}
-		return len(t.openBlockerIDs(issue)) == 0
+		return canBeReady(*issue) && len(t.openBlockerIDs(issue)) == 0
 	default:
 		return true
 	}

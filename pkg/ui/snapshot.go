@@ -57,6 +57,16 @@ func isClosedLikeStatus(status model.Status) bool {
 	return status == model.StatusClosed || status == model.StatusTombstone
 }
 
+// canBeReady reports whether an issue is ready once it has no open blockers.
+// Like bd ready, it leaves out deferred issues and gates, which are waited on
+// rather than worked on.
+func canBeReady(issue model.Issue) bool {
+	return !isClosedLikeStatus(issue.Status) &&
+		issue.Status != model.StatusBlocked &&
+		issue.Status != model.StatusDeferred &&
+		issue.IssueType != model.TypeGate
+}
+
 type snapshotBuildConfig struct {
 	PrecomputeTree  bool
 	PrecomputeBoard bool
