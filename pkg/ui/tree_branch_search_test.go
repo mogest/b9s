@@ -6,6 +6,7 @@ package ui
 import (
 	"io"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
@@ -164,4 +165,30 @@ func TestTreeStatusFilterAloneDoesNotRevealDescendants(t *testing.T) {
 	m.tree.ApplyFilter("closed")
 
 	assertVisibleIDs(t, &m.tree, "epic-c")
+}
+
+// The selection highlight starts at the title, so the blocker badge to its
+// left must keep its colour on the selected row.
+func TestTreeSelectedRowKeepsBlockerBadgeColour(t *testing.T) {
+	renderer := lipgloss.NewRenderer(io.Discard)
+	renderer.SetColorProfile(termenv.TrueColor)
+	issues := []model.Issue{
+		{ID: "a-1", Title: "Blocker", Status: model.StatusOpen, IssueType: model.TypeTask},
+		{ID: "a-2", Title: "Waiting", Status: model.StatusOpen, IssueType: model.TypeTask,
+			Dependencies: []*model.Dependency{{IssueID: "a-2", DependsOnID: "a-1", Type: model.DepBlocks}}},
+	}
+	tree := NewTreeModel(DefaultTheme(renderer))
+	tree.Build(issues)
+	tree.SetGlobalIssueMap(map[string]*model.Issue{"a-1": &issues[0], "a-2": &issues[1]})
+
+	plain := tree.renderNode(tree.issueMap["a-2"], false, 10)
+	selected := tree.renderNode(tree.issueMap["a-2"], true, 10)
+	before := func(row string) string { return row[:strings.Index(row, "◈1")+len("◈1")] }
+
+	if !strings.Contains(stripANSI(plain), "◈1") {
+		t.Fatalf("row %q has no blocker badge", stripANSI(plain))
+	}
+	if before(selected) != before(plain) {
+		t.Fatalf("selection restyled the blocker badge:\nplain    %q\nselected %q", before(plain), before(selected))
+	}
 }

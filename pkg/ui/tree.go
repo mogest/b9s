@@ -2005,9 +2005,6 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 		blockerBadge = truncateRunesHelper(blockerBadge, computedBlockerBadgeWidth-1, "…")
 	}
 	blockerStyle := r.NewStyle().Foreground(t.theme.Highlight)
-	if isSelected {
-		blockerStyle = r.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#000000", Dark: "#1A1A1A"})
-	}
 	leftSide.WriteString(blockerStyle.Render(fmt.Sprintf("%-3s", blockerBadge)))
 	leftSide.WriteString(" ")
 
