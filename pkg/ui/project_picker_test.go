@@ -1027,6 +1027,23 @@ func TestProjectSwitch_ClearsTreeFilter(t *testing.T) {
 	}
 }
 
+func TestProjectSwitch_KeepsStatusFilter(t *testing.T) {
+	_, projects := createSampleProjects(t)
+	cfg := config.Config{RecentProjects: recentFromProjects(projects...)}
+	m := ui.NewModel([]model.Issue{{ID: "api-1", Title: "Fix auth bug", Status: "open", IssueType: "bug"}}, "").
+		WithConfig(cfg, "api-service", projects[0].Path)
+	newM, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	newM, _ = newM.(ui.Model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = newM.(ui.Model)
+
+	newM, _ = m.Update(ui.SwitchProjectMsg{Project: projects[1]})
+	m = newM.(ui.Model).CompleteProjectSwitchForTest()
+
+	if !m.TreeFilterActive() {
+		t.Error("ready filter should survive a project switch")
+	}
+}
+
 func TestProjectPicker_ShiftPToggle(t *testing.T) {
 	m, _ := createModelWithProjects(t)
 

@@ -101,13 +101,13 @@ func TestViewKeyRouting(t *testing.T) {
 				t.Fatal("Esc must clear the assignee filter")
 			}
 		}},
-		{"tree escape status", func(m *Model) {
+		{"tree escape keeps status", func(m *Model) {
 			m.currentFilter = "open"
 			m.tree.ApplyFilter("open")
 			m.applyFilter()
 		}, []tea.Msg{tea.KeyMsg{Type: tea.KeyEsc}}, func(t *testing.T, m Model) {
-			if m.currentFilter != "all" || m.tree.GetFilter() != "all" || m.showQuitConfirm {
-				t.Fatal("Esc must clear the status filter in every view")
+			if m.currentFilter != "open" || m.tree.GetFilter() != "open" || !m.showQuitConfirm {
+				t.Fatal("Esc must keep the status filter, a mode, and move on to quit")
 			}
 		}},
 		{"tree escape occur before query", func(m *Model) {

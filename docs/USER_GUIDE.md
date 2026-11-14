@@ -99,7 +99,7 @@ The tree is always present. Every issue sits under its parent, and an issue with
 
 | Keys | Action |
 |------|--------|
-| `o`, `C`, `r`, `a` | Show open, closed, ready or all issues |
+| `o`, `C`, `r`, `a` | Show open, closed, ready or all issues. The choice stays until you pick another; `Esc` leaves it alone |
 | `L`, `A` | Put the labels or the assignees on `1`-`9`; press a digit to filter, `a` to clear |
 | `F1` `F2` `F3` `F4` | Show only epics, features, tasks or bugs. The key writes `type:<name>` into the search query in place of any other type term and keeps every other term; the same key again removes it. `Esc` clears the whole query. Works in the list, tree and board, and the header's type legend shows the keys. Help is on `?` only |
 | `f` | Show only the top-level branch of the issue under the cursor. Each further press steps one parent down the path to that issue (epic, child epic, feature), skipping an issue without children, and the press after the lowest one shows the whole tree again |

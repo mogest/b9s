@@ -2833,14 +2833,6 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 					}
 					return m, nil
 				}
-				// Tree view: first ESC clears tree filter, second exits tree view (bd-kob)
-				if m.treeViewActive || m.focused == focusTree {
-					if m.tree.GetFilter() != "" && m.tree.GetFilter() != "all" {
-						m.clearAllFilters()
-						return m, nil
-					}
-					// Tree view is permanent (bd-8hw.4), don't exit
-				}
 				// At main list - first ESC clears filters, second shows quit confirm
 				if m.hasActiveFilters() {
 					m.clearAllFilters()
@@ -3774,16 +3766,13 @@ func (m Model) handleTreeKeys(msg tea.KeyMsg) Model {
 		}
 		m.resizeBodyComponents()
 	case "esc":
-		// Escape hierarchy: occur, XRay, tree filter (bd-sjs.2, bd-kob, bd-0rc)
+		// Escape hierarchy: occur, XRay (bd-sjs.2, bd-0rc)
 		// Tree view is always active (bd-8hw.4), esc doesn't exit tree
 		if m.tree.IsOccurMode() {
 			m.tree.ExitOccurMode()
 			m.syncTreeToDetail()
 		} else if m.tree.IsXRayMode() {
 			m.tree.ExitXRay()
-			m.syncTreeToDetail()
-		} else if m.tree.GetFilter() != "" && m.tree.GetFilter() != "all" {
-			m.tree.ApplyFilter("all")
 			m.syncTreeToDetail()
 		}
 		// No else: tree view is permanent
@@ -5187,9 +5176,6 @@ func (m Model) getDiffStatus(id string) DiffStatus {
 
 // hasActiveFilters reports scope filters that remain after the query is cleared.
 func (m *Model) hasActiveFilters() bool {
-	if m.currentFilter != "all" {
-		return true
-	}
 	if m.labelFilter != "" || m.assigneeFilter != "" {
 		return true
 	}
@@ -5199,9 +5185,9 @@ func (m *Model) hasActiveFilters() bool {
 	return false
 }
 
-// clearAllFilters resets all filters to their default state
+// clearAllFilters resets the label, assignee and search filters; the status
+// filter is a mode that only a, o, C and r change.
 func (m *Model) clearAllFilters() {
-	m.currentFilter = "all"
 	m.labelFilter = ""
 	m.assigneeFilter = ""
 	// Reset the fuzzy search filter by resetting the filter state
@@ -5209,7 +5195,7 @@ func (m *Model) clearAllFilters() {
 	m.rebuildPickerEntries()
 	m.tree.SetLabelFilter("")
 	m.tree.SetAssigneeFilter("")
-	m.tree.ApplyFilter("all")
+	m.tree.ApplyFilter(m.currentFilter)
 	m.applyFilter()
 	m.syncTreeToDetail()
 }

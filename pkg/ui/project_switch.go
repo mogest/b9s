@@ -354,15 +354,14 @@ func (m Model) applyProjectSwitch(project config.Project) (Model, tea.Cmd) {
 	// Clear the list immediately so stale items are gone (bd-134a)
 	m.list.SetItems(nil)
 	m.board.SetIssues(nil)
-	// Preserve label/assignee filters across project switches (bd-v2lx)
+	// Preserve status/label/assignee filters across project switches (bd-v2lx)
 	// Only clear picker entries (will be rebuilt from new project's issues)
-	m.currentFilter = "all"
 	m.labelEntries = nil
 	m.labelScrollOffset = 0
 	m.assigneeEntries = nil
 	m.assigneeScrollOffset = 0
 	// Keep tree filters in sync with preserved label/assignee filters
-	m.tree.ApplyFilter("all")
+	m.tree.ApplyFilter(m.currentFilter)
 	m.tree.ClearSearch()
 	m.tree.Build(nil)
 	m.tree.SetBeadsDir(beadsDir)
