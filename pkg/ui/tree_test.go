@@ -1919,12 +1919,13 @@ func TestTreeApplyFilterClosed(t *testing.T) {
 	}
 }
 
-// TestTreeApplyFilterReady verifies "ready" filter excludes blocked issues
+// TestTreeApplyFilterReady verifies "ready" filter excludes blocked and deferred issues
 func TestTreeApplyFilterReady(t *testing.T) {
 	issues := []model.Issue{
 		{ID: "open-1", Title: "Open Ready", Priority: 1, IssueType: model.TypeTask, Status: model.StatusOpen},
 		{ID: "blocked-1", Title: "Blocked", Priority: 1, IssueType: model.TypeTask, Status: model.StatusBlocked},
 		{ID: "closed-1", Title: "Closed", Priority: 2, IssueType: model.TypeTask, Status: model.StatusClosed},
+		{ID: "deferred-1", Title: "Deferred", Priority: 1, IssueType: model.TypeTask, Status: model.StatusDeferred},
 		{
 			ID: "has-blocker", Title: "Has Open Blocker", Priority: 1, IssueType: model.TypeTask, Status: model.StatusOpen,
 			Dependencies: []*model.Dependency{
@@ -1946,7 +1947,7 @@ func TestTreeApplyFilterReady(t *testing.T) {
 	tree.ApplyFilter("ready")
 
 	// Only "open-1" should pass: blocked-1 has status=blocked, closed-1 is closed,
-	// has-blocker has an open blocker
+	// deferred-1 is deferred, has-blocker has an open blocker
 	if tree.NodeCount() != 1 {
 		t.Errorf("expected 1 visible node with 'ready' filter, got %d", tree.NodeCount())
 		for i := 0; i < tree.NodeCount(); i++ {

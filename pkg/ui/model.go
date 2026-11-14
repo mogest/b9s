@@ -1978,7 +1978,7 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 			case "closed":
 				include = isClosedLikeStatus(issue.Status)
 			case "ready":
-				if !isClosedLikeStatus(issue.Status) && issue.Status != model.StatusBlocked {
+				if !isClosedLikeStatus(issue.Status) && issue.Status != model.StatusBlocked && issue.Status != model.StatusDeferred {
 					isBlocked := false
 					for _, dep := range issue.Dependencies {
 						if dep == nil || !dep.Type.IsBlocking() {
@@ -5250,7 +5250,7 @@ func (m *Model) passesScopeFilters(issue model.Issue) bool {
 		return isClosedLikeStatus(issue.Status)
 	case "ready":
 		// Ready = Open/InProgress AND NO Open Blockers
-		if isClosedLikeStatus(issue.Status) || issue.Status == model.StatusBlocked {
+		if isClosedLikeStatus(issue.Status) || issue.Status == model.StatusBlocked || issue.Status == model.StatusDeferred {
 			return false
 		}
 		for _, dep := range issue.Dependencies {
