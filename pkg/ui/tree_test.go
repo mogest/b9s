@@ -1919,7 +1919,8 @@ func TestTreeApplyFilterClosed(t *testing.T) {
 	}
 }
 
-// TestTreeApplyFilterReady verifies "ready" filter excludes blocked and deferred issues and gates
+// TestTreeApplyFilterReady verifies "ready" filter excludes blocked and deferred issues, gates,
+// and everything below a parent with an open blocker
 func TestTreeApplyFilterReady(t *testing.T) {
 	issues := []model.Issue{
 		{ID: "open-1", Title: "Open Ready", Priority: 1, IssueType: model.TypeTask, Status: model.StatusOpen},
@@ -1931,6 +1932,18 @@ func TestTreeApplyFilterReady(t *testing.T) {
 			ID: "has-blocker", Title: "Has Open Blocker", Priority: 1, IssueType: model.TypeTask, Status: model.StatusOpen,
 			Dependencies: []*model.Dependency{
 				{IssueID: "has-blocker", DependsOnID: "open-1", Type: model.DepBlocks},
+			},
+		},
+		{
+			ID: "child", Title: "Child of blocked", Priority: 1, IssueType: model.TypeEpic, Status: model.StatusOpen,
+			Dependencies: []*model.Dependency{
+				{IssueID: "child", DependsOnID: "has-blocker", Type: model.DepParentChild},
+			},
+		},
+		{
+			ID: "grandchild", Title: "Grandchild of blocked", Priority: 1, IssueType: model.TypeTask, Status: model.StatusOpen,
+			Dependencies: []*model.Dependency{
+				{IssueID: "grandchild", DependsOnID: "child", Type: model.DepParentChild},
 			},
 		},
 	}
@@ -1948,7 +1961,8 @@ func TestTreeApplyFilterReady(t *testing.T) {
 	tree.ApplyFilter("ready")
 
 	// Only "open-1" should pass: blocked-1 has status=blocked, closed-1 is closed,
-	// deferred-1 is deferred, gate-1 is a gate, has-blocker has an open blocker
+	// deferred-1 is deferred, gate-1 is a gate, has-blocker has an open blocker, and
+	// child and grandchild sit below it
 	if tree.NodeCount() != 1 {
 		t.Errorf("expected 1 visible node with 'ready' filter, got %d", tree.NodeCount())
 		for i := 0; i < tree.NodeCount(); i++ {

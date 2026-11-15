@@ -57,14 +57,34 @@ func isClosedLikeStatus(status model.Status) bool {
 	return status == model.StatusClosed || status == model.StatusTombstone
 }
 
-// canBeReady reports whether an issue is ready once it has no open blockers.
-// Like bd ready, it leaves out deferred issues and gates, which are waited on
-// rather than worked on.
-func canBeReady(issue model.Issue) bool {
+// isReady reports whether an issue is ready to work on, as bd ready decides:
+// deferred issues and gates are waited on rather than worked on, and an open
+// blocker blocks an issue and everything below it.
+func isReady(issue model.Issue, issues map[string]*model.Issue) bool {
 	return !isClosedLikeStatus(issue.Status) &&
 		issue.Status != model.StatusBlocked &&
 		issue.Status != model.StatusDeferred &&
-		issue.IssueType != model.TypeGate
+		issue.IssueType != model.TypeGate &&
+		!isBlocked(issue, issues, maxParentDepth)
+}
+
+// maxParentDepth stops a parent-child cycle from recursing forever.
+const maxParentDepth = 50
+
+func isBlocked(issue model.Issue, issues map[string]*model.Issue, depth int) bool {
+	for _, dep := range issue.Dependencies {
+		if dep == nil {
+			continue
+		}
+		other, exists := issues[dep.DependsOnID]
+		if !exists || isClosedLikeStatus(other.Status) {
+			continue
+		}
+		if dep.Type.IsBlocking() || dep.Type == model.DepParentChild && depth > 0 && isBlocked(*other, issues, depth-1) {
+			return true
+		}
+	}
+	return false
 }
 
 type snapshotBuildConfig struct {

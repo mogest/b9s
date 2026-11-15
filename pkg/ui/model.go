@@ -1988,19 +1988,7 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 			case "closed":
 				include = isClosedLikeStatus(issue.Status)
 			case "ready":
-				if canBeReady(issue) {
-					isBlocked := false
-					for _, dep := range issue.Dependencies {
-						if dep == nil || !dep.Type.IsBlocking() {
-							continue
-						}
-						if blocker, exists := m.issueMap[dep.DependsOnID]; exists && !isClosedLikeStatus(blocker.Status) {
-							isBlocked = true
-							break
-						}
-					}
-					include = !isBlocked
-				}
+				include = isReady(issue, m.issueMap)
 			default:
 				if strings.HasPrefix(m.currentFilter, "label:") {
 					label := strings.TrimPrefix(m.currentFilter, "label:")
@@ -5247,19 +5235,7 @@ func (m *Model) passesScopeFilters(issue model.Issue) bool {
 	case "closed":
 		return isClosedLikeStatus(issue.Status)
 	case "ready":
-		// Ready = Open/InProgress AND NO Open Blockers
-		if !canBeReady(issue) {
-			return false
-		}
-		for _, dep := range issue.Dependencies {
-			if dep == nil || !dep.Type.IsBlocking() {
-				continue
-			}
-			if blocker, exists := m.issueMap[dep.DependsOnID]; exists && !isClosedLikeStatus(blocker.Status) {
-				return false
-			}
-		}
-		return true
+		return isReady(issue, m.issueMap)
 	default:
 		// Legacy label: prefix in currentFilter (from old label picker)
 		if strings.HasPrefix(m.currentFilter, "label:") {
