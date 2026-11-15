@@ -718,6 +718,7 @@ ui:
   filter: ready           # all, open, closed or ready: the status filter at start (a, o, C, r)
   headless: false         # true starts with the header hidden; H or Ctrl-E toggles it
   confirm_quit: true      # false quits on the last Esc without asking
+  title_labels: false     # true shows an issue's labels as [label] before its title in the tree
   sort:
     field: created      # priority, created, updated, title, status, type, deps, pagerank or deferred
     direction: desc     # asc or desc; leave out for the field's natural order

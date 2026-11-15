@@ -369,6 +369,7 @@ type TreeModel struct {
 	sortDirection  SortDirection             // Current sort direction (bd-x3l)
 	narrowColumns  []ColumnPreference        // Preferences to restore when wide mode ends; nil when not wide
 	wrapTitles     bool                      // Long titles continue on extra lines instead of ending in "…"
+	titleLabels    bool                      // Labels show as [label] before the title
 
 	// Build state
 	built    bool   // Has tree been built?
@@ -2076,8 +2077,16 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 		fixedWidth += 2 // account for the star + space in width calculation
 	}
 
+	labelPrefix := ""
+	if t.titleLabels {
+		for _, label := range issue.Labels {
+			labelPrefix += "[" + sanitizeTerminalLine(label) + "] "
+		}
+	}
+	labelWidth := lipgloss.Width(labelPrefix)
+
 	// ── Title (fills remaining space) ──
-	titleWidth := width - fixedWidth - rightWidth - 2
+	titleWidth := width - fixedWidth - rightWidth - labelWidth - 2
 	if titleWidth < 5 {
 		titleWidth = 5
 	}
@@ -2115,13 +2124,17 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 	// ── Build highlighted portion (title + padding + right) separately (bd-hdgh) ──
 	// The highlight background starts at the title, not the full row.
 	leftLen := lipgloss.Width(leftSide.String())
-	padding := width - leftLen - titleWidth - rightLen - 2 // -2 for spaces around right
+	padding := width - leftLen - labelWidth - titleWidth - rightLen - 2 // -2 for spaces around right
 	if padding < 0 {
 		padding = 0
 	}
 
 	// Title portion: title + padding + right side
-	titlePortion := titleStyle.Render(title) + strings.Repeat(" ", padding) + " " + rightSide
+	labelStyle := t.theme.MutedText
+	if isSelected {
+		labelStyle = r.NewStyle().Foreground(darkFg)
+	}
+	titlePortion := labelStyle.Render(labelPrefix) + titleStyle.Render(title) + strings.Repeat(" ", padding) + " " + rightSide
 
 	if isSelected {
 		// Calculate remaining width for the highlighted portion

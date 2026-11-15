@@ -1289,6 +1289,7 @@ func (m Model) WithConfig(cfg config.Config, projectName, projectPath string) Mo
 		m.activity.SetIdleInterval(cfg.RefreshIdlePollInterval())
 	}
 	m.tree.SetSort(sortFromConfig(cfg.UI.Sort))
+	m.tree.titleLabels = cfg.UI.TitleLabels
 	m.pickerVisible = !cfg.UI.Headless
 	m.quitWithoutConfirm = cfg.UI.ConfirmQuit != nil && !*cfg.UI.ConfirmQuit
 	switch cfg.UI.Filter {
