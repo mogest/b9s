@@ -2791,6 +2791,28 @@ func TestTreeSortByPriority(t *testing.T) {
 	}
 }
 
+// TestTreeSortByPriorityTies verifies equal priorities sort oldest first, as bd ready does
+func TestTreeSortByPriorityTies(t *testing.T) {
+	now := time.Now()
+	issues := []model.Issue{
+		{ID: "a-new", Priority: 2, IssueType: model.TypeEpic, CreatedAt: now},
+		{ID: "b-old", Priority: 2, IssueType: model.TypeTask, CreatedAt: now.Add(-2 * time.Hour)},
+		{ID: "c-mid", Priority: 2, IssueType: model.TypeEpic, CreatedAt: now.Add(-time.Hour)},
+	}
+
+	tree := NewTreeModel(newTreeTestTheme())
+	tree.Build(issues)
+	tree.SetSort(SortFieldPriority, SortAscending)
+
+	ids := make([]string, len(tree.flatList))
+	for i, n := range tree.flatList {
+		ids[i] = n.Issue.ID
+	}
+	if ids[0] != "b-old" || ids[1] != "c-mid" || ids[2] != "a-new" {
+		t.Errorf("expected [b-old, c-mid, a-new], got %v", ids)
+	}
+}
+
 // TestTreeSortByDepsCount verifies sorting by dependency count
 func TestTreeSortByDepsCount(t *testing.T) {
 	issues := []model.Issue{

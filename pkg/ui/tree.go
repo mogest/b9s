@@ -1016,6 +1016,9 @@ func (t *TreeModel) compareByField(a, b *model.Issue) bool {
 		if a.Priority != b.Priority {
 			return a.Priority < b.Priority
 		}
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
 	case SortFieldTitle:
 		if a.Title != b.Title {
 			return a.Title < b.Title
@@ -1044,17 +1047,6 @@ func (t *TreeModel) compareByField(a, b *model.Issue) bool {
 		if aRank != bRank {
 			return aRank < bRank
 		}
-	default:
-		// Default sort: priority, then type, then created
-		if a.Priority != b.Priority {
-			return a.Priority < b.Priority
-		}
-		aOrder := issueTypeOrder(a.IssueType)
-		bOrder := issueTypeOrder(b.IssueType)
-		if aOrder != bOrder {
-			return aOrder < bOrder
-		}
-		return a.CreatedAt.Before(b.CreatedAt)
 	}
 	// Tiebreak: fall back to ID for stable ordering
 	return a.ID < b.ID
