@@ -175,3 +175,21 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+func TestFooterHideKeyHelpLeavesNoHints(t *testing.T) {
+	m := NewModel(detailFooterIssues(), "").WithConfig(config.Config{UI: config.UIConfig{HideKeyHelp: true}}, "proj", "")
+
+	if keys := footerHintKeys(t, m); len(keys) != 0 {
+		t.Fatalf("footer shows hints with hide_key_help on: %v", keys)
+	}
+}
+
+func TestFooterHideKeyHelpKeepsStatusMessage(t *testing.T) {
+	m := NewModel(detailFooterIssues(), "").WithConfig(config.Config{UI: config.UIConfig{HideKeyHelp: true}}, "proj", "")
+	m.width = 100
+	m.statusMsg = "saved"
+
+	if line := stripANSI(m.renderFooter()); !strings.Contains(line, "saved") {
+		t.Fatalf("status message hidden with hide_key_help on: %q", line)
+	}
+}

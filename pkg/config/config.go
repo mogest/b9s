@@ -29,16 +29,17 @@ type Project struct {
 
 // UIConfig holds UI preference settings.
 type UIConfig struct {
-	Columns     map[string]string `yaml:"columns,omitempty"`      // auto, show or hide, keyed by column
-	DefaultView string            `yaml:"default_view,omitempty"` // list, tree, board, split
-	BoardEpics  string            `yaml:"board_epics,omitempty"`  // rail or rows; v switches at runtime
-	SplitRatio  float64           `yaml:"split_ratio,omitempty"`  // Default split pane ratio (0.2-0.8)
-	Headless    bool              `yaml:"headless,omitempty"`     // Start with the header hidden; H or Ctrl-E toggles it
-	Sort        SortConfig        `yaml:"sort,omitempty"`         // Tree sort applied at startup
-	Filter      string            `yaml:"filter,omitempty"`       // all, open, closed or ready, applied at startup
-	ConfirmQuit *bool             `yaml:"confirm_quit,omitempty"` // false quits on the last Esc without asking
-	TitleLabels bool              `yaml:"title_labels,omitempty"` // true shows an issue's labels as [label] before its tree title
-	DateOrder   DateOrder         `yaml:"date_order,omitempty"`   // auto, dmy or mdy for absolute dates
+	Columns     map[string]string `yaml:"columns,omitempty"`       // auto, show or hide, keyed by column
+	DefaultView string            `yaml:"default_view,omitempty"`  // list, tree, board, split
+	BoardEpics  string            `yaml:"board_epics,omitempty"`   // rail or rows; v switches at runtime
+	SplitRatio  float64           `yaml:"split_ratio,omitempty"`   // Default split pane ratio (0.2-0.8)
+	Headless    bool              `yaml:"headless,omitempty"`      // Start with the header hidden; H or Ctrl-E toggles it
+	Sort        SortConfig        `yaml:"sort,omitempty"`          // Tree sort applied at startup
+	Filter      string            `yaml:"filter,omitempty"`        // all, open, closed or ready, applied at startup
+	ConfirmQuit *bool             `yaml:"confirm_quit,omitempty"`  // false quits on the last Esc without asking
+	TitleLabels bool              `yaml:"title_labels,omitempty"`  // true shows an issue's labels as [label] before its tree title
+	HideKeyHelp bool              `yaml:"hide_key_help,omitempty"` // true leaves the key hints out of the footer
+	DateOrder   DateOrder         `yaml:"date_order,omitempty"`    // auto, dmy or mdy for absolute dates
 }
 
 // SaveColumnPreference updates one preference without replacing unrelated

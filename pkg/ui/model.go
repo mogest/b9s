@@ -562,6 +562,7 @@ type Model struct {
 	helpSearchInput      textinput.Model // Query filtering the help overlay's shortcut rows
 	showQuitConfirm      bool
 	quitWithoutConfirm   bool
+	hideKeyHelp          bool
 	issueConfirm         issueConfirmation
 	showDBHealth         bool           // True when database health popup is visible
 	dbHealth             DatabaseHealth // Cached result of the last health check
@@ -1292,6 +1293,7 @@ func (m Model) WithConfig(cfg config.Config, projectName, projectPath string) Mo
 	m.tree.titleLabels = cfg.UI.TitleLabels
 	m.pickerVisible = !cfg.UI.Headless
 	m.quitWithoutConfirm = cfg.UI.ConfirmQuit != nil && !*cfg.UI.ConfirmQuit
+	m.hideKeyHelp = cfg.UI.HideKeyHelp
 	switch cfg.UI.Filter {
 	case "open", "closed", "ready":
 		m.currentFilter = cfg.UI.Filter
@@ -5121,6 +5123,9 @@ func (m *Model) renderFooter() string {
 	}
 	hints = append(custom, hints...)
 
+	if m.hideKeyHelp {
+		hints = nil
+	}
 	var hintParts []string
 	for _, h := range hints {
 		hintParts = append(hintParts, keyStyle.Render(h.key)+":"+labelStyle.Render(h.label))
