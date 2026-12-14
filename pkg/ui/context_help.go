@@ -87,6 +87,7 @@ const contextHelpList = `## List View
 **Navigation**
   j/k       Move up/down
   Enter     View issue details
+  Ctrl-P    Preview selected issue (read-only)
   G         Jump to bottom
   ^d/^u     Page down/up
 
@@ -115,6 +116,7 @@ const contextHelpTree = `## Tree View
   l         Expand or go to child
   PgUp/PgDn Page back/fwd (^u/^d half)
   Enter     Open detail
+  Ctrl-P    Preview selected issue (read-only)
   Home/End  Jump to top/bottom (G also bottom)
   p         Jump to parent node
 
@@ -193,8 +195,16 @@ const contextHelpDetail = `## Detail View
   n/p       Next/previous sibling issue (tree)
   1-9       Open the numbered child
   Backspace Back to the issue a number was pressed on
+  Ctrl-P    Preview a related or mentioned issue
   Esc       Return to list
   Tab       Switch to split view
+
+Open a visible numbered child, then use n/p in tree
+detail to reach every visible sibling, including beyond 9.
+If all numbered children are hidden, Enter returns to
+the tree. Use l to expand a folded parent, then l on the
+expanded parent selects its first visible child.
+Enter opens that child. Filters and numbers stay intact.
 
 **Actions**
   c         Copy full ticket Markdown

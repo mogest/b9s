@@ -10,9 +10,9 @@ import {
 import { adoptCursor, onKey } from "./keys";
 import { memoryBack } from "./memory";
 import { canGoBack } from "./nav";
-import { appW, colOf, ensureVisible, fullH, halfH, markCellEdges, openCols, railShown, render, renderBoard, renderSearch, revealBoardCursor, siblings } from "./render";
-import { S, chipRowVisible, stepLanes } from "./state";
-import { $, desktop, haptic, observeSize, split, store } from "./util";
+import { appW, colOf, ensureVisible, fullH, halfH, keepRowShown, markCellEdges, openCols, railShown, render, renderBoard, renderSearch, revealBoardCursor, siblings, treeList } from "./render";
+import { S, chipRowVisible, setQueryPinned, stepLanes } from "./state";
+import { $, desktop, haptic, observeSize, sizeClassOf, split, store } from "./util";
 
 export const SHORT = 0.2, LONG = 0.55, LP_MS = 450, EDGE = 24;
 
@@ -283,7 +283,7 @@ function bindDetail(): void {
     body.style.transform = `translateX(${dx < 0 ? -appW() : appW()}px)`;
     body.style.opacity = "0";
     setTimeout(() => {
-      if (!S.detail) return;
+      if (!S.detail || S.detail.stack[S.detail.stack.length - 1] !== id) return;
       S.detail.stack[S.detail.stack.length - 1] = next;
       S.cursor = next;
       render();
@@ -451,6 +451,7 @@ function finishDrag(b: BoardGesture, cancel: boolean): void {
 
 function bindClicks(): void {
   const app = $("#app");
+  const sIn = $<HTMLInputElement>("#sIn");
   app.addEventListener("click", e => {
     const t = e.target as HTMLElement;
     const cm = t.closest<HTMLElement>("[data-cm]");
@@ -481,18 +482,39 @@ function bindClicks(): void {
     if (cr) { S.graph = S.graph.slice(0, +cr.dataset.crumb! + 1); render(); return; }
     const op = t.closest<HTMLElement>("[data-open]");
     if (op) { openDetail(op.dataset.open!); return; }
-    const rc = t.closest<HTMLElement>("[data-recent]");
-    if (rc) { $<HTMLInputElement>("#sIn").value = rc.dataset.recent!; renderSearch(); return; }
+    const unpin = t.closest<HTMLButtonElement>("[data-unpin]");
+    if (unpin) {
+      setQueryPinned(unpin.dataset.unpin!, false);
+      renderSearch();
+      if (e.detail === 0) sIn.focus();
+      return;
+    }
+    const query = t.closest<HTMLButtonElement>("[data-query]");
+    if (query) {
+      sIn.value = query.dataset.query!;
+      renderSearch();
+      if (e.detail === 0) sIn.focus();
+      return;
+    }
     const sgg = t.closest<HTMLElement>("[data-sugg]");
     if (sgg) applySuggestion(sgg.dataset.sugg!);
   });
-  const sIn = $<HTMLInputElement>("#sIn");
+  $("#sPin").addEventListener("click", () => {
+    setQueryPinned(sIn.value, true);
+    renderSearch();
+  });
   sIn.addEventListener("input", renderSearch);
   sIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); void act("applysearch"); } });
   document.addEventListener("keydown", e => {
     // An open context menu takes every key, as a native menu does.
     if (menuKey(e)) { e.preventDefault(); return; }
     const t = e.target as HTMLElement;
+    if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s" &&
+        (S.sheet?.kind === "edit" || S.sheet?.kind === "create")) {
+      e.preventDefault();
+      if (!e.repeat) void sheetAction(S.sheet.kind === "edit" ? "save" : "docreate", undefined);
+      return;
+    }
     if (e.key === "Escape" && t.closest("input, textarea, select")) {
       if (S.sheet) { closeSheet(); e.preventDefault(); return; }
       if (S.detail) { closeDetail(); e.preventDefault(); return; }
@@ -503,6 +525,10 @@ function bindClicks(): void {
       return;
     }
     if (t.closest("input, textarea, select")) return;
+    // The tree and board bind Tab to folding. Leave the tab order available for Retry.
+    if (e.key === "Tab" && !S.sheet && app.querySelector('#detailHost [data-act="dretry"]')) return;
+    // Let the browser activate the focused control before board and row shortcuts handle the key.
+    if ((e.key === "Enter" || e.key === " ") && !e.ctrlKey && !e.metaKey && !e.altKey && t.closest("button, a")) return;
     if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
       // Back inside the app only: on the entry the app opened on it would leave the page.
       e.preventDefault();
@@ -669,8 +695,31 @@ function onSizeChange(): void {
   requestAnimationFrame(() => requestAnimationFrame(show));
 }
 
+/**
+ * bindTreeResize keeps the cursor's row in the tree's view through a resize of the app that stays in
+ * one size class. observeSize does not call back for one, so nothing redraws and the list keeps its
+ * scroll to the px, as a rotation should (requirements.md, story 2). But a tablet turned on its side
+ * has a list about 256 px shorter, and a row low in the upright list would end up below it with its
+ * detail still open beside it: then the list scrolls just enough to show the row (keepRowShown).
+ */
+function bindTreeResize(): void {
+  const app = $("#app"), tl = treeList();
+  let was = { w: app.clientWidth, h: app.clientHeight, list: tl.clientHeight };
+  new ResizeObserver(() => {
+    const now = { w: app.clientWidth, h: app.clientHeight, list: tl.clientHeight }, before = was;
+    was = now;
+    // The list also changes size when a banner or the stale bar comes or goes, or its view hides,
+    // with the app's size unchanged: none of that is a resize. A change of class redraws, and
+    // onSizeChange brings the row back itself.
+    if (now.w === before.w && now.h === before.h) return;
+    if (sizeClassOf(now.w) !== sizeClassOf(before.w)) return;
+    if (S.cursor && now.list < before.list) keepRowShown(S.cursor, before.list);
+  }).observe(tl);
+}
+
 export function bindAll(): void {
   observeSize(onSizeChange);
+  bindTreeResize();
   bindRows($("#treeRows"));
   bindRows($("#sList"));
   bindRows($("#vGraph"));

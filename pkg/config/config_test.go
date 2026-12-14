@@ -3,13 +3,65 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
+func TestClipboardConfigModes(t *testing.T) {
+	for _, mode := range []string{"", "auto", "system", "osc52"} {
+		name := mode
+		if name == "" {
+			name = "default"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := ""
+			if mode != "" {
+				content = "clipboard: " + mode + "\n"
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadFrom(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := filepath.Join(t.TempDir(), "saved.yaml")
+			if err := SaveTo(cfg, saved); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mode
+			if want == "" {
+				want = "auto"
+			}
+			if !strings.Contains(string(data), "clipboard: "+want+"\n") {
+				t.Fatalf("clipboard mode %q did not survive config save:\n%s", want, data)
+			}
+		})
+	}
+}
+
+func TestClipboardConfigRejectsUnknownMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("clipboard: unknown\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFrom(path); err == nil {
+		t.Fatal("unknown clipboard mode must fail config loading")
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
 
+	if !cfg.UI.Mouse {
+		t.Error("expected mouse capture enabled by default")
+	}
 	if cfg.UI.DefaultView != "list" {
 		t.Errorf("expected default view 'list', got %q", cfg.UI.DefaultView)
 	}
@@ -183,6 +235,50 @@ func TestSaveAndLoad_RoundTrip(t *testing.T) {
 	if loaded.UI.DefaultView != "board" {
 		t.Errorf("expected 'board', got %q", loaded.UI.DefaultView)
 	}
+	if loaded.UI.Mouse {
+		t.Error("expected explicit false mouse setting to survive SaveTo")
+	}
+}
+
+func TestSaveMousePreferencePreservesColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := SaveMousePreference(path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveColumnPreference(path, "priority", "hide"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveMousePreference(path, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.UI.Mouse || cfg.UI.Columns["priority"] != "hide" {
+		t.Errorf("mouse and column preferences did not survive alternating saves: %+v", cfg.UI)
+	}
+}
+
+func TestSaveMousePreferenceRejectsInvalidConfig(t *testing.T) {
+	for _, body := range []string{"ui: [broken", "scalar", "ui: scalar", "ui: [list]"} {
+		t.Run(body, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveMousePreference(path, false); err == nil {
+				t.Fatal("saving mouse must reject an invalid config parent")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != body {
+				t.Errorf("invalid config overwritten: %s", data)
+			}
+		})
+	}
 }
 
 func TestExpandHome(t *testing.T) {
@@ -321,6 +417,40 @@ func TestLoadFrom_UISortRejectsUnknownField(t *testing.T) {
 
 	if _, err := LoadFrom(path); err == nil {
 		t.Fatal("expected unknown sort field to fail config loading")
+	}
+}
+
+func TestLoadFrom_UISortRejectsPageRank(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("ui:\n  sort:\n    field: pagerank\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := LoadFrom(path)
+	if err == nil {
+		t.Fatal("expected unsupported pagerank sort to fail config loading")
+	}
+	want := `parsing config: invalid ui.sort.field "pagerank": want one of priority, created, updated, title, status, type, deps, deferred`
+	if err.Error() != want {
+		t.Fatalf("LoadFrom error = %q, want %q", err, want)
+	}
+}
+
+func TestLoadFrom_UISortAcceptsSupportedFields(t *testing.T) {
+	for _, field := range []string{"priority", "created", "updated", "title", "status", "type", "deps", "deferred"} {
+		t.Run(field, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte("ui:\n  sort:\n    field: "+field+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadFrom(path)
+			if err != nil {
+				t.Fatalf("LoadFrom: %v", err)
+			}
+			if cfg.UI.Sort.Field != field {
+				t.Fatalf("sort field = %q, want %q", cfg.UI.Sort.Field, field)
+			}
+		})
 	}
 }
 

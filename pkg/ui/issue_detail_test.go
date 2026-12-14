@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,78 @@ import (
 	"github.com/vanderheijden86/b9s/internal/attachref"
 	"github.com/vanderheijden86/b9s/pkg/model"
 )
+
+func TestIssueDetailExtraSections(t *testing.T) {
+	for _, tc := range []struct{ name, field, value, heading string }{
+		{"close reason", "close_reason", `"Finished after review"`, "Close Reason"},
+		{"metadata", "metadata", `{"branch":"feature/planning","worktree":"/tmp/planning","nested":{"count":9007199254740993}}`, "Metadata"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var issue model.Issue
+			if err := json.Unmarshal([]byte(`{"id":"bd-39","title":"Planning","status":"closed","`+tc.field+`":`+tc.value+`}`), &issue); err != nil {
+				t.Fatal(err)
+			}
+			theme := DefaultTheme(lipgloss.NewRenderer(nil))
+			outputs := map[string]string{
+				"TUI":      stripANSI(renderIssueDetail(issue, nil, nil, theme, 100, NewMarkdownRendererWithTheme(100, theme), nil, nil, false)),
+				"Markdown": formatIssueMarkdown(issue, nil),
+			}
+			for name, out := range outputs {
+				heading := tc.heading
+				if name == "TUI" {
+					heading = strings.ToUpper(heading)
+				}
+				if !strings.Contains(out, heading) {
+					t.Errorf("%s missing %q:\n%s", name, heading, out)
+				}
+				wants := []string{"Finished after review"}
+				if tc.field == "metadata" {
+					wants = []string{"feature/planning", "/tmp/planning", "9007199254740993"}
+				}
+				for _, want := range wants {
+					if !strings.Contains(out, want) {
+						t.Errorf("%s missing %q:\n%s", name, want, out)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestIssueDetailOmitsEmptyExtraSections(t *testing.T) {
+	for _, metadata := range []string{"null", "{}"} {
+		var issue model.Issue
+		if err := json.Unmarshal([]byte(`{"id":"bd-39","metadata":`+metadata+`}`), &issue); err != nil {
+			t.Fatal(err)
+		}
+		theme := DefaultTheme(lipgloss.NewRenderer(nil))
+		for _, out := range []string{
+			renderIssueDetail(issue, nil, nil, theme, 80, nil, nil, nil, false),
+			formatIssueMarkdown(issue, nil),
+		} {
+			if strings.Contains(strings.ToLower(out), "close reason") || strings.Contains(strings.ToLower(out), "metadata") {
+				t.Errorf("empty sections rendered:\n%s", out)
+			}
+		}
+	}
+}
+
+func TestDetailCopyIncludesExtraDetailSections(t *testing.T) {
+	var issue model.Issue
+	if err := json.Unmarshal([]byte(`{"id":"bd-39","title":"Planning","status":"open","close_reason":"Finished after review","metadata":{"branch":"feature/planning"}}`), &issue); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel([]model.Issue{issue}, "")
+	m.focused = focusDetail
+	var copied string
+	m.clipboardWrite = func(text string) error { copied = text; return nil }
+	m = pressTreeKey(m, 'c')
+	for _, want := range []string{"### Close Reason", "Finished after review", "### Metadata", "feature/planning"} {
+		if !strings.Contains(copied, want) {
+			t.Errorf("detail copy missing %q:\n%s", want, copied)
+		}
+	}
+}
 
 func detailFixture() (model.Issue, map[string]*model.Issue) {
 	parent := &model.Issue{ID: "bd-e5u3", Title: "Epic: Redesign the board TUI", Status: model.StatusOpen, IssueType: model.TypeEpic}
@@ -37,12 +110,12 @@ func renderDetailFixture(t *testing.T, update *detailUpdateNotice) string {
 	theme := DefaultTheme(lipgloss.NewRenderer(nil))
 	issue, issueMap := detailFixture()
 	md := NewMarkdownRendererWithTheme(70, theme)
-	return stripANSI(renderIssueDetail(issue, issueMap, theme, 70, md, update, nil, false))
+	return stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, md, update, nil, false))
 }
 
 func TestRenderIssueDetail_HeaderShowsMetaWithoutTable(t *testing.T) {
 	out := renderDetailFixture(t, nil)
-	for _, want := range []string{"e5u3.9", "Build epic rail", "IN PROGRESS", "P1", "creator", "@alice", "assignee", "@BrownBear", "alice@example.com", "2026-09-25", "ui", "board"} {
+	for _, want := range []string{"bd-e5u3.9", "Build epic rail", "IN PROGRESS", "P1", "creator", "@alice", "assignee", "@BrownBear", "alice@example.com", "2026-09-25", "ui", "board"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("detail header missing %q:\n%s", want, out)
 		}
@@ -51,6 +124,33 @@ func TestRenderIssueDetail_HeaderShowsMetaWithoutTable(t *testing.T) {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("detail should not contain %q:\n%s", unwanted, out)
 		}
+	}
+}
+
+func TestIssueDetailViewportShowsFullID(t *testing.T) {
+	t.Setenv("B9S_TEST_MODE", "1")
+	for _, id := range []string{"bd-iiem", "bd-iiem.2.3", "long-project-name-iiem.2.3"} {
+		t.Run(id, func(t *testing.T) {
+			issue := model.Issue{
+				ID: id, Title: "Inspect the detail header",
+				Status: model.StatusOpen, IssueType: model.TypeTask,
+			}
+			m := NewModel([]model.Issue{issue}, "")
+			updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+			m = updated.(Model)
+			m = pressKeys(m, tea.KeyMsg{Type: tea.KeyEnter})
+			out := stripANSI(m.viewport.View())
+			top, bottom := strings.Index(out, "┏"), strings.Index(out, "┗")
+			if top < 0 || bottom <= top {
+				t.Fatalf("visible detail header box missing:\n%s", out)
+			}
+			header := out[top:bottom]
+			for _, want := range []string{issue.ID, issue.Title} {
+				if !strings.Contains(header, want) {
+					t.Errorf("visible detail header must show full ID and title, missing %q:\n%s", want, out)
+				}
+			}
+		})
 	}
 }
 
@@ -122,7 +222,7 @@ func TestRenderIssueDetail_MermaidInTextSections(t *testing.T) {
 				issue.Notes = source
 			}
 			theme := DefaultTheme(lipgloss.NewRenderer(nil))
-			out := stripANSI(renderIssueDetail(issue, issueMap, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
+			out := stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
 			if !strings.Contains(out, "┌") || strings.Contains(out, "graph LR") {
 				t.Fatalf("diagram not rendered in %s:\n%s", section, out)
 			}
@@ -134,9 +234,46 @@ func TestRenderIssueDetail_MermaidInComment(t *testing.T) {
 	issue, issueMap := detailFixture()
 	issue.Comments[0].Text = "```mermaid\nsequenceDiagram\nAlice->>Bob: Hello\n```"
 	theme := DefaultTheme(lipgloss.NewRenderer(nil))
-	out := stripANSI(renderIssueDetail(issue, issueMap, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
+	out := stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
 	if !strings.Contains(out, "┌") || strings.Contains(out, "sequenceDiagram") {
 		t.Fatalf("comment diagram not rendered:\n%s", out)
+	}
+}
+
+func TestDetailCKeyKeepsMermaidSequenceSource(t *testing.T) {
+	source := "```mermaid\nsequenceDiagram\n    participant User\n    participant b9s\n    User->>b9s: Open detail\n    b9s-->>User: Render diagram\n```"
+	issue := model.Issue{
+		ID: "bd-uv2t", Title: "Sequence proof", Status: model.StatusOpen,
+		IssueType: model.TypeTask, Description: source,
+	}
+	m := NewModel([]model.Issue{issue}, "")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	m = updated.(Model)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(Model)
+	if m.focused != focusDetail {
+		t.Fatal("Enter must open detail before copying")
+	}
+	if out := stripANSI(m.viewport.View()); strings.Contains(out, "sequenceDiagram") ||
+		!strings.Contains(out, "Render diagram") {
+		t.Fatalf("detail must render the diagram before copying:\n%s", out)
+	}
+
+	var copied string
+	m.clipboardWrite = func(text string) error {
+		copied = text
+		return nil
+	}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	m = updated.(Model)
+	if m.statusIsError || !strings.Contains(m.statusMsg, "Copied bd-uv2t to clipboard") {
+		t.Fatalf("copy failed: %s", m.statusMsg)
+	}
+	if !strings.Contains(copied, source) {
+		t.Fatalf("copy must preserve the original Mermaid fence:\n%s", copied)
+	}
+	if strings.Contains(copied, "┌") {
+		t.Fatalf("copy must contain source without rendered boxes:\n%s", copied)
 	}
 }
 
@@ -154,7 +291,7 @@ func TestRenderIssueDetail_LinesFitWidth(t *testing.T) {
 	theme := DefaultTheme(lipgloss.NewRenderer(nil))
 	issue, issueMap := detailFixture()
 	issue.Title = strings.Repeat("very long title ", 12)
-	out := renderIssueDetail(issue, issueMap, theme, 40, NewMarkdownRendererWithTheme(40, theme), nil, nil, false)
+	out := renderIssueDetail(issue, issueMap, nil, theme, 40, NewMarkdownRendererWithTheme(40, theme), nil, nil, false)
 	for _, line := range strings.Split(out, "\n") {
 		if w := lipgloss.Width(line); w > 40 {
 			t.Fatalf("line wider than pane (%d > 40): %q", w, stripANSI(line))
@@ -177,7 +314,7 @@ func TestRenderIssueDetail_HeaderIsAHeavyBox(t *testing.T) {
 		t.Fatalf("header box not found:\n%s", strings.Join(lines, "\n"))
 	}
 	box := strings.Join(lines[top:bottom+1], "\n")
-	for _, want := range []string{"e5u3.9", "Build epic rail", "IN PROGRESS", "P1", "@alice", "@BrownBear"} {
+	for _, want := range []string{"bd-e5u3.9", "Build epic rail", "IN PROGRESS", "P1", "@alice", "@BrownBear"} {
 		if !strings.Contains(box, want) {
 			t.Errorf("box missing %q:\n%s", want, box)
 		}
@@ -207,7 +344,7 @@ func TestRenderIssueDetail_ShowsAttachmentsBlockWithMachineLinesStripped(t *test
 	issue.Comments = append(issue.Comments, &model.Comment{
 		ID: "cmt-1", Author: "carol", Text: text, CreatedAt: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC),
 	})
-	out := stripANSI(renderIssueDetail(issue, issueMap, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
+	out := stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
 	for _, want := range []string{"ATTACHMENTS · 1", "diagram.png", "image/png", "2.0 KB", "added by carol"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("attachments block missing %q:\n%s", want, out)
@@ -230,7 +367,7 @@ func TestRenderIssueDetail_ChildrenShowProgress(t *testing.T) {
 	issue, issueMap := detailFixture()
 	issueMap["bd-c2"] = &model.Issue{ID: "bd-c2", Title: "Second step", Status: model.StatusOpen, IssueType: model.TypeTask,
 		Dependencies: []*model.Dependency{{IssueID: "bd-c2", DependsOnID: "bd-e5u3.9", Type: model.DepParentChild}}}
-	out := stripANSI(renderIssueDetail(issue, issueMap, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
+	out := stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, NewMarkdownRendererWithTheme(70, theme), nil, nil, false))
 	for _, want := range []string{"CHILDREN · 1/2", "━", "Child step", "Second step"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("children section missing %q:\n%s", want, out)
@@ -246,7 +383,7 @@ func TestRenderIssueDetail_ExactUpdatedTimeBelowRelativeAge(t *testing.T) {
 	issue, issueMap := detailFixture()
 	issue.UpdatedAt = time.Now().Add(-5 * time.Hour)
 	exact := issue.UpdatedAt.Local().Format("2006-01-02 15:04")
-	lines := strings.Split(stripANSI(renderIssueDetail(issue, issueMap, theme, 70, nil, nil, nil, false)), "\n")
+	lines := strings.Split(stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, nil, nil, nil, false)), "\n")
 	rel := -1
 	for i, l := range lines {
 		if strings.Contains(l, "updated 5h ago") {
@@ -273,7 +410,7 @@ func TestRenderIssueDetail_ExactUpdatedTimeSurvivesLongTitle(t *testing.T) {
 	issue, issueMap := detailFixture()
 	issue.UpdatedAt = time.Now().Add(-5 * time.Hour)
 	issue.Title = strings.Repeat("very long title ", 12)
-	out := stripANSI(renderIssueDetail(issue, issueMap, theme, 70, nil, nil, nil, false))
+	out := stripANSI(renderIssueDetail(issue, issueMap, nil, theme, 70, nil, nil, nil, false))
 	if exact := issue.UpdatedAt.Local().Format("2006-01-02 15:04"); !strings.Contains(out, exact) {
 		t.Errorf("exact time %q missing with a long title:\n%s", exact, out)
 	}

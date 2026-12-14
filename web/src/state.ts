@@ -3,11 +3,43 @@
 
 import { D, ancestors, descendants, eff, get, isReady, kids, pool, projectOf, type Item } from "./data";
 import { split, store } from "./util";
+import type { Issue } from "./api.gen";
 
 export type View = "tree" | "board" | "search" | "more" | "graph" | "memory";
 export type SortKey = "priority" | "updated" | "created" | "id" | "status";
 
-export interface Sheet { kind: string; id?: string; ids?: string[]; parent?: string | null; [k: string]: unknown }
+export interface Sheet {
+  kind: string;
+  id?: string;
+  ids?: string[];
+  parent?: string | null;
+  full?: Issue;
+  projectName?: string;
+  saving?: boolean;
+  [k: string]: unknown;
+}
+
+const selectedDetail = () => S.detail?.stack[S.detail.stack.length - 1];
+
+function editSelection(id: string) {
+  return { id, project: D.project.key, view: S.view, cursor: S.cursor, detail: selectedDetail() };
+}
+
+let pendingEdit: ReturnType<typeof editSelection> | null = null;
+
+export function beginEditRead(id: string) {
+  pendingEdit = editSelection(id);
+  return pendingEdit;
+}
+export function cancelEditRead(): void { pendingEdit = null; }
+
+/** Once navigation leaves the request's selection, coming back cannot revive it. */
+export function currentEditRead() {
+  const r = pendingEdit;
+  if (r && (r.project !== D.project.key || r.view !== S.view || r.cursor !== S.cursor ||
+      r.detail !== selectedDetail() || !get(r.id))) cancelEditRead();
+  return pendingEdit;
+}
 
 /** DEFAULT_CHIPS is the status filter of a first visit: open, in progress and blocked, so closed and deferred work stays out of the way. */
 export const DEFAULT_CHIPS = ["open", "in_progress", "blocked"];
@@ -30,7 +62,7 @@ export const S = {
   /** O: the tree shows only matching issues, without the parents that give them context */
   onlyMatches: false,
   /** t: the tree pane shows every match as one sorted list, without parents or nesting */
-  list: store.get("list", false),
+  list: false,
   cursor: null as string | null,
   marks: new Set<string>(),
   marking: false,
@@ -61,6 +93,17 @@ export const S = {
 
 export function chipRowVisible(): boolean {
   return S.chips;
+}
+
+export function pinnedQueries(): string[] {
+  const saved = store.get<unknown>("pinnedQueries", []);
+  return Array.isArray(saved) ? saved.filter((text): text is string => typeof text === "string" && !!text.trim()) : [];
+}
+
+export function setQueryPinned(text: string, pinned: boolean): void {
+  const queries = pinnedQueries();
+  if (!text.trim() || queries.includes(text) === pinned) return;
+  store.set("pinnedQueries", pinned ? [text, ...queries] : queries.filter(q => q !== text));
 }
 
 export function saveBoardFolded(): void { store.set("boardFolded", [...S.board.folded]); }
@@ -174,6 +217,11 @@ export function typeTerms(): string[] {
   return S.text.toLowerCase().split(/\s+/).filter(token => /^!?type:/.test(token));
 }
 
+/** listLayout keeps type lookups free of parent context without changing the project's saved choice (ADR 0027). */
+export function listLayout(): boolean {
+  return S.list || typeTerms().some(token => /^!?type:.+/.test(token));
+}
+
 export interface TreeRow { i?: Item; d: number; dim?: boolean; hasKids?: boolean; folded?: boolean; hdr?: string; n?: number; key?: string }
 
 export function treeRows(): { rows: TreeRow[]; matchCount: number } {
@@ -187,7 +235,7 @@ export function treeRows(): { rows: TreeRow[]; matchCount: number } {
     show = new Set([...show].filter(x => keep.has(x)));
   }
   const cmp = SORTS[S.sort];
-  if (S.list) {
+  if (listLayout()) {
     const flat = [...show].filter(x => match.has(x)).map(x => get(x)!).sort(cmp);
     return { rows: flat.map(i => ({ i, d: 0 })), matchCount: match.size };
   }

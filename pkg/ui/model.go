@@ -13,6 +13,7 @@ import (
 	"github.com/vanderheijden86/b9s/internal/attachref"
 	"github.com/vanderheijden86/b9s/internal/blobstore"
 	"github.com/vanderheijden86/b9s/internal/datasource"
+	"github.com/vanderheijden86/b9s/pkg/clipboard"
 	"github.com/vanderheijden86/b9s/pkg/config"
 	"github.com/vanderheijden86/b9s/pkg/debug"
 	"github.com/vanderheijden86/b9s/pkg/identity"
@@ -21,7 +22,6 @@ import (
 	"github.com/vanderheijden86/b9s/pkg/updater"
 	"github.com/vanderheijden86/b9s/pkg/watcher"
 
-	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -143,7 +143,6 @@ const (
 	SortFieldStatus                     // Issue status
 	SortFieldType                       // Issue type (epic, feature, task, ...)
 	SortFieldDepsCount                  // Number of dependencies
-	SortFieldPageRank                   // PageRank score
 	SortFieldDeferred                   // Defer-until date
 	NumSortFields                       // Sentinel: total number of sort fields
 )
@@ -165,8 +164,6 @@ func (f SortField) String() string {
 		return "Type"
 	case SortFieldDepsCount:
 		return "Deps"
-	case SortFieldPageRank:
-		return "PageRank"
 	case SortFieldDeferred:
 		return "Deferred"
 	default:
@@ -188,7 +185,7 @@ func (f SortField) DefaultDirection() SortDirection {
 	case SortFieldDeferred:
 		return SortAscending // the next issue to come back first
 	default:
-		return SortDescending // newest/highest first for dates, counts, scores
+		return SortDescending // newest/highest first for dates and counts
 	}
 }
 
@@ -531,13 +528,14 @@ type Model struct {
 	lastForceRefresh time.Time
 
 	// UI Components
-	list     list.Model
-	viewport viewport.Model
-	renderer *MarkdownRenderer
-	board    BoardModel
-	tree     TreeModel // Hierarchical tree view (bv-gllx)
-	graph    GraphModel
-	theme    Theme
+	list      list.Model
+	viewport  viewport.Model
+	renderer  *MarkdownRenderer
+	board     BoardModel
+	tree      TreeModel // Hierarchical tree view (bv-gllx)
+	graph     GraphModel
+	theme     Theme
+	quickView *quickView
 
 	// Update State
 	updateAvailable bool
@@ -699,7 +697,7 @@ type Model struct {
 	// opened (bd-l66t); its save path refuses through writeAllowedForGeneration.
 	editModalGeneration uint64
 	commandPrompt       CommandPrompt
-	// mouseReleased is true after :mouse hands the mouse to the terminal.
+	// mouseReleased leaves text selection to the terminal.
 	mouseReleased bool
 
 	// Project switching (bd-q5z, bd-ey3)
@@ -715,13 +713,13 @@ type Model struct {
 	// checks it through writeAllowedForGeneration before dispatching, so an
 	// overlay left open across a project switch can never write into the new
 	// project under the old project's issue ID (bd-l66t).
-	projectGeneration uint64
-	appConfig         config.Config // Loaded app configuration
-	columnConfigPath  string
-	allProjects       []config.Project // All known projects
-	projectPicker     ProjectPickerModel
-	projectCountCache map[string]projectCounts
-	projectReach      map[string]datasource.Reachability // by projectKey
+	projectGeneration    uint64
+	appConfig            config.Config // Loaded app configuration
+	preferenceConfigPath string
+	allProjects          []config.Project // All known projects
+	projectPicker        ProjectPickerModel
+	projectCountCache    map[string]projectCounts
+	projectReach         map[string]datasource.Reachability // by projectKey
 
 	// All-projects mode (bd-g68w): read-only cross-project view
 	allProjectsMode  bool
@@ -1244,7 +1242,6 @@ func NewModel(issues []model.Issue, beadsPath string) Model {
 		projectPicker:    NewProjectPicker(nil, theme),
 		statusMsg:        initialStatus,
 		statusIsError:    initialStatusErr,
-		clipboardWrite:   clipboard.WriteAll,
 		doltPollInterval: config.DefaultRefreshPollInterval,
 		activity:         datasource.NewActivity(config.DefaultRefreshIdlePollInterval, nil),
 		pickerVisible:    true, // bd-2me: visible by default, H toggles (bd-j764)
@@ -1274,7 +1271,8 @@ func (m Model) WithHotkeys(hotkeys Hotkeys) Model {
 // Call this after NewModel to enable project switching and favorites.
 func (m Model) WithConfig(cfg config.Config, projectName, projectPath string) Model {
 	m.appConfig = cfg
-	m.columnConfigPath = config.ConfigPath()
+	m.preferenceConfigPath = config.ConfigPath()
+	m.mouseReleased = !cfg.UI.Mouse
 	for column := TreeColumn(0); column < treeColumnCount; column++ {
 		preference := ColumnAuto
 		switch cfg.UI.Columns[column.ConfigKey()] {
@@ -1533,6 +1531,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if updated.detailStale && updated.detailVisible() {
 			updated.updateViewportContent()
 		}
+		switch msg.(type) {
+		case tea.KeyMsg, tea.MouseMsg:
+		default:
+			updated.refreshQuickView()
+		}
 		if updated.pendingCmd != nil {
 			cmd = tea.Batch(cmd, updated.pendingCmd)
 			updated.pendingCmd = nil
@@ -1551,6 +1554,18 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.(type) {
 		case tea.KeyMsg:
 			m.backgroundWorker.recordActivity()
+		}
+	}
+
+	if m.quickView != nil {
+		switch msg := msg.(type) {
+		case tea.KeyMsg:
+			return m.handleQuickViewKey(msg)
+		case tea.MouseMsg:
+			if m.quickView.mode == quickViewReading {
+				m.quickView.viewport, _ = m.quickView.viewport.Update(msg)
+			}
+			return m, nil
 		}
 	}
 
@@ -1589,7 +1604,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						debug.Log("edit-modal: CREATE skipped (no args)")
 					}
 				} else {
-					// If status changed to "deferred", use bd defer (bd-j7mx)
+					// bd defer sets the status and parses relative or absolute dates.
 					if m.editModal.IsDeferring() {
 						deferUntil := m.editModal.DeferUntil()
 						debug.Log("edit-modal: DEFER %s until=%q", m.editModal.issueID, deferUntil)
@@ -2353,9 +2368,12 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 				}
 				m.issueConfirm = issueConfirmation{}
 				return m, nil
-			case "y", "Y":
+			case "enter", "y", "Y":
 				confirmation := m.issueConfirm
 				m.issueConfirm = issueConfirmation{}
+				if msg.String() == "enter" && confirmation.action != issueConfirmClose {
+					return m, nil
+				}
 				m.tree.Unmark(confirmation.targetIDs()...)
 				if !m.writeAllowedForGeneration(confirmation.generation) {
 					return m, nil
@@ -2435,7 +2453,10 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 			m = m.handleQueryKey(msg)
-			return m, tea.Batch(cmds...)
+			// An accepted arrow belongs to the results' normal key handler.
+			if m.queryState.Mode() == QueryEditing || (msg.String() != "up" && msg.String() != "down") {
+				return m, tea.Batch(cmds...)
+			}
 		}
 		// The ':' prompt sits after the query guard, so ':' typed into a query
 		// stays query text, and before the Escape handler below, so Escape
@@ -2455,6 +2476,10 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 		if hotkey, ok := m.hotkeyFor(msg); ok {
 			next, cmd := m.executeCommand(hotkey.command)
 			return next, tea.Batch(append(cmds, cmd)...)
+		}
+		if msg.String() == "ctrl+p" && m.canOpenQuickView() {
+			m.openQuickView()
+			return m, tea.Batch(cmds...)
 		}
 		// A view's narrowing mode is left before the shared query is cleared.
 		treePopupOpen := m.tree.IsSortPopupOpen() || m.tree.IsColumnPopupOpen()
@@ -2579,7 +2604,7 @@ func (m Model) dispatchMsg(msg tea.Msg) (Model, tea.Cmd) {
 					copyText = m.dbHealth.FilePath
 				}
 				if copyText != "" {
-					if err := clipboard.WriteAll(copyText); err != nil {
+					if err := m.writeClipboard(copyText); err != nil {
 						m.statusMsg = fmt.Sprintf("Copy failed: %v", err)
 						m.statusIsError = true
 					} else {
@@ -3331,7 +3356,7 @@ func (m Model) handleBoardKeys(msg tea.KeyMsg) Model {
 	// Copy ID to clipboard (bv-yg39)
 	case "y":
 		if selected := m.board.SelectedIssue(); selected != nil {
-			if err := clipboard.WriteAll(selected.ID); err != nil {
+			if err := m.writeClipboard(selected.ID); err != nil {
 				m.statusMsg = fmt.Sprintf("❌ Clipboard error: %v", err)
 				m.statusIsError = true
 			} else {
@@ -3513,10 +3538,10 @@ func (m Model) handleTreeKeys(msg tea.KeyMsg) Model {
 			m.tree.ColumnPopupUp()
 		case " ", "space", "enter":
 			m.tree.CycleColumnPreference()
-			if m.columnConfigPath != "" {
+			if m.preferenceConfigPath != "" {
 				column := TreeColumn(m.tree.columnPopupCursor)
 				preference := strings.ToLower(m.tree.ColumnPreference(column).String())
-				if err := config.SaveColumnPreference(m.columnConfigPath, column.ConfigKey(), preference); err != nil {
+				if err := config.SaveColumnPreference(m.preferenceConfigPath, column.ConfigKey(), preference); err != nil {
 					m.statusMsg = "Saving columns: " + err.Error()
 					m.statusIsError = true
 				}
@@ -3843,7 +3868,7 @@ func (m Model) handleLabelPickerKeys(msg tea.KeyMsg) Model {
 		m.focused = m.labelPickerReturnFocus
 	case "j", "down", "ctrl+n":
 		m.labelPicker.MoveDown()
-	case "k", "up", "ctrl+p":
+	case "k", "up":
 		m.labelPicker.MoveUp()
 	case "enter":
 		if selected := m.labelPicker.SelectedLabel(); selected != "" {
@@ -4042,6 +4067,9 @@ func (m Model) View() string {
 	}
 	if m.memoryVisible && m.memoryBrowser != nil {
 		return m.memoryBrowser.View()
+	}
+	if m.quickView != nil {
+		return m.renderQuickView()
 	}
 
 	var body string
@@ -4260,13 +4288,17 @@ func (m Model) renderIssueConfirm() string {
 		subject = idStyle.Render(sanitizeTerminalLine(m.issueConfirm.id)) + "\n" + textStyle.Render(title)
 	}
 
-	buttons := keyStyle.Render("[Y] "+confirmLabel) + "  " + textStyle.Render("[Esc] Cancel")
+	confirmButton := keyStyle.Render("[Y] " + confirmLabel)
+	if m.issueConfirm.action == issueConfirmClose {
+		confirmButton = keyStyle.Render("[Enter] "+confirmLabel) + "  " + confirmButton
+	}
+	buttons := confirmButton + "  " + textStyle.Render("[Esc] Cancel")
 	switch {
 	case m.issueConfirm.commenting:
 		warning = "b9s adds this comment, then closes the issue.\n\n" + m.issueConfirm.comment.View()
 		buttons = keyStyle.Render("[Enter] Comment and close") + "  " + textStyle.Render("[Esc] Cancel")
 	case m.issueConfirm.action == issueConfirmClose && len(m.issueConfirm.ids) == 0:
-		buttons = keyStyle.Render("[Y] "+confirmLabel) + "  " + keyStyle.Render("[C] Comment and close") + "  " + textStyle.Render("[Esc] Cancel")
+		buttons = confirmButton + "  " + keyStyle.Render("[C] Comment and close") + "  " + textStyle.Render("[Esc] Cancel")
 	}
 
 	content := titleStyle.Render(heading) + "\n\n" +
@@ -4680,7 +4712,7 @@ func viewKeyHelp(view focus) []struct{ key, desc string } {
 			{"g", "Dependency graph"}, {"e", "Edit issue"},
 			{"S", "Status of marked / selected"}, {"ctrl+f", "Search: filter or find"},
 			{"j", "Move down"}, {"k", "Move up"},
-			{"h", "Collapse / parent"}, {"l", "Expand / child"},
+			{"h", "Collapse / parent"}, {"l", "Expand / first visible child"},
 			{"home", "First row"}, {"end", "Last row"}, {"G", "Last row"},
 			{"pgdown", "Page down"}, {"pgup", "Page up"},
 			{"ctrl+d", "Half page down"}, {"ctrl+u", "Half page up"},
@@ -4725,7 +4757,14 @@ func viewKeyHelp(view focus) []struct{ key, desc string } {
 			{"enter", "Open selected issue"},
 		}
 	case focusDetail:
-		return []struct{ key, desc string }{{"e", "Edit issue"}}
+		return []struct{ key, desc string }{
+			{"1-9", "Open numbered child"},
+			{"n", "Next sibling beyond 9 (tree)"},
+			{"p", "Previous sibling (tree)"},
+			{"backspace", "Return after opening child"},
+			{"e", "Edit issue"},
+			{"ctrl+p", "Preview another issue"},
+		}
 	case focusHelp:
 		return []struct{ key, desc string }{{"ctrl+s", "Search this help"}}
 	}
@@ -4791,8 +4830,8 @@ func (m *Model) renderHelpOverlay() string {
 		content.WriteString("\n")
 
 		for _, s := range shortcuts {
-			content.WriteString(keyStyle.Render(s.key))
-			content.WriteString(descStyle.Render(s.desc))
+			content.WriteString(lipgloss.JoinHorizontal(lipgloss.Top,
+				keyStyle.Render(s.key), descStyle.Render(s.desc)))
 			content.WriteString("\n")
 		}
 
@@ -4821,12 +4860,12 @@ func (m *Model) renderHelpOverlay() string {
 		colorIdx    int
 		shortcuts   []struct{ key, desc string }
 	}{
-		{"Hotkeys", "⚙️", 3, m.hotkeyHelpRows()},
+		{"Hotkeys", "⚙", 3, m.hotkeyHelpRows()},
 		{"Global", "🌐", 2, commonKeyHelp()},
 		{"Tree View", "🌳", 4, viewKeyHelp(focusTree)},
 		{"Board View", "🧭", 0, viewKeyHelp(focusBoard)},
 		{"Graph View", "🔍", 3, viewKeyHelp(focusGraph)},
-		{"Detail View", "✏️", 4, viewKeyHelp(focusDetail)},
+		{"Detail View", "✏", 4, viewKeyHelp(focusDetail)},
 		{"Help Search", "🔍", 3, viewKeyHelp(focusHelp)},
 		{"Status", "🩺", 2, statusSection},
 	}
@@ -4875,7 +4914,7 @@ func (m *Model) renderHelpOverlay() string {
 		body = subtitleStyle.Render(fmt.Sprintf("No shortcuts match %q", strings.TrimSpace(query)))
 	}
 
-	title := titleStyle.Render("⌨️  Keyboard Shortcuts")
+	title := titleStyle.Render("⌨  Keyboard Shortcuts")
 	subtitle := subtitleStyle.Render("Ctrl+S: Search │ Space: Tutorial │ ? or Esc to close")
 	titleBar := lipgloss.JoinVertical(lipgloss.Center,
 		lipgloss.JoinHorizontal(lipgloss.Center, title, "  ", subtitle),
@@ -5005,21 +5044,24 @@ func (m *Model) renderFooter() string {
 		hints = []hint{
 			{"0-9", "project"},
 			{"^R", "refresh"},
-			{"tab", "fold"},
-			{"⇧tab", "fold all"},
-			{"enter", "detail"},
-			{"g", "deps"},
-			{"j/k", "nav"},
-			{"s", "sort"},
-			{"c", "copy"},
-			{"|", "columns"},
-			{"/", "search"},
-			{"f", "branch"},
-			{"e", "edit"},
-			{"K", "close"},
-			{"del", "delete"},
-			{"esc", "back"},
 		}
+		if !m.tree.IsListView() {
+			hints = append(hints, hint{"tab", "fold"}, hint{"⇧tab", "fold all"})
+		}
+		hints = append(hints,
+			hint{"enter", "detail"},
+			hint{"g", "deps"},
+			hint{"j/k", "nav"},
+			hint{"s", "sort"},
+			hint{"c", "copy"},
+			hint{"|", "columns"},
+			hint{"/", "search"},
+			hint{"f", "branch"},
+			hint{"e", "edit"},
+			hint{"K", "close"},
+			hint{"del", "delete"},
+			hint{"esc", "back"},
+		)
 	case "board":
 		hints = []hint{
 			{"1-9", "project"},
@@ -5040,12 +5082,10 @@ func (m *Model) renderFooter() string {
 		hints = []hint{
 			{"0-9", "project"},
 			{"^R", "refresh"},
-			{"tab", "fold"},
 			{"</>", "resize"},
 			{"\\", "layout"},
 			{"t", "tree"},
 			{"b", "board"},
-			{"e", "edit"},
 			{"?", "help"},
 			{"esc", "back"},
 		}
@@ -5058,6 +5098,7 @@ func (m *Model) renderFooter() string {
 		}
 		hints = []hint{
 			{"enter", "back to " + returnTo},
+			{"^p", "preview issue"},
 			{"j/k", "scroll"},
 			{"home/end", "top/bottom"},
 			{"1-9", "child"},
@@ -5082,30 +5123,36 @@ func (m *Model) renderFooter() string {
 			{"^R", "refresh"},
 			{"t", "tree"},
 			{"b", "board"},
-			{"s", "split"},
-			{"/", "filter"},
-			{"e", "edit"},
 			{"K", "close"},
 			{"del", "delete"},
-			{"n", "new"},
+			{"^n", "new"},
 			{"?", "help"},
 			{"esc", "back"},
 		}
 	}
 
-	// Replace "1-9 project" with "1-9 label" when in label mode (bd-gj41)
-	if m.pickerMode == pickerModeLabels {
-		for i := range hints {
-			if hints[i].key == "1-9" && hints[i].label == "project" {
+	for i := range hints {
+		if (hints[i].key == "1-9" || hints[i].key == "0-9") && hints[i].label == "project" {
+			switch m.pickerMode {
+			case pickerModeLabels:
 				hints[i].label = "label"
-				break
+			case pickerModeAssignees:
+				hints[i].label = "assignee"
 			}
+			break
 		}
+	}
+	if m.pickerMode == pickerModeLabels {
 		hints = append(hints, hint{"P", "projects"})
 	} else {
 		hints = append(hints, hint{"L", "labels"})
 	}
 	hints = append(hints, hint{"F1-4", "type"})
+	// The footer clips on the right, and the preview is also listed in help,
+	// so it yields its place to the filters when the terminal is narrow.
+	if viewName == "tree" || viewName == "board" {
+		hints = append(hints, hint{"^p", "preview"})
+	}
 
 	// Add picker toggle hint if multiple projects exist (bd-e4un)
 	if len(m.allProjects) > 1 {
@@ -5258,7 +5305,10 @@ func (m *Model) passesScopeFilters(issue model.Issue) bool {
 
 // setQueryText is the single write path for the cross-view issue query.
 func (m *Model) setQueryText(text string) {
-	m.queryState.SetText(text)
+	// Synchronizing derived views must preserve the caret of an in-place edit.
+	if text != m.queryState.Text() {
+		m.queryState.SetText(text)
+	}
 	m.applyFilter()
 	m.tree.SetIssueQuery(m.queryState.Query(), m.queryState.Find())
 	m.syncTreeToDetail()
@@ -5311,9 +5361,14 @@ func (m Model) handleQueryKey(msg tea.KeyMsg) Model {
 	case "enter":
 		m.queryState.saveHistory()
 		m.queryState.Accept()
-	case "up", "down":
+	case "up", "down", "alt+up", "alt+down":
+		if !msg.Alt && strings.TrimSpace(m.queryState.Text()) != "" && m.queryState.historyCursor == len(m.queryState.history) {
+			m.queryState.saveHistory()
+			m.queryState.Accept()
+			break
+		}
 		selectedID := m.tree.GetSelectedID()
-		m.queryState.recallHistory(msg.String() == "up")
+		m.queryState.recallHistory(msg.Type == tea.KeyUp)
 		m.setQueryText(m.queryState.Text())
 		if m.tree.SelectByID(selectedID) {
 			m.tree.ensureCursorVisible()
@@ -5322,13 +5377,17 @@ func (m Model) handleQueryKey(msg tea.KeyMsg) Model {
 	case "backspace":
 		m.queryState.Backspace()
 		m.setQueryText(m.queryState.Text())
+	case "left":
+		m.queryState.MoveCaret(-1)
+	case "right":
+		m.queryState.MoveCaret(1)
 	case "tab":
 		m.completeQuery()
 	case "ctrl+f":
 		m.toggleQueryFind()
 	default:
 		if runes := typedRunes(msg); len(runes) > 0 {
-			m.queryState.Append(runes...)
+			m.queryState.Insert(runes...)
 			m.setQueryText(m.queryState.Text())
 		}
 	}
@@ -5836,7 +5895,7 @@ func (m *Model) updateViewportContent() {
 		decisions = []string{m.theme.MutedText.Render(memoryGraphProgressText(b.graphDone, b.graphTotal))}
 	}
 	m.detailRenders++
-	m.viewport.SetContent(renderIssueDetail(item, m.issueMap, m.theme, m.viewport.Width, m.renderer, update, decisions, m.commentsOldestFirst))
+	m.viewport.SetContent(renderIssueDetail(item, m.issueMap, m.identities, m.theme, m.viewport.Width, m.renderer, update, decisions, m.commentsOldestFirst))
 }
 
 // decisionLookupFor returns where the tree finds the Memory graph of source.
@@ -5894,6 +5953,11 @@ func formatIssueMarkdown(item model.Issue, issueMap map[string]*model.Issue) str
 		sb.WriteString(fmt.Sprintf("**Labels:** %s\n\n", strings.Join(item.Labels, ", ")))
 	}
 
+	if strings.TrimSpace(item.CloseReason) != "" {
+		sb.WriteString("### Close Reason\n")
+		sb.WriteString(item.CloseReason + "\n\n")
+	}
+
 	// Description
 	if item.Description != "" {
 		sb.WriteString("### Description\n")
@@ -5916,6 +5980,11 @@ func formatIssueMarkdown(item model.Issue, issueMap map[string]*model.Issue) str
 	if item.Notes != "" {
 		sb.WriteString("### Notes\n")
 		sb.WriteString(item.Notes + "\n\n")
+	}
+
+	if metadata := item.MetadataJSON(); metadata != "" {
+		sb.WriteString("### Metadata\n\n    ")
+		sb.WriteString(strings.ReplaceAll(sanitizeTerminalText(metadata), "\n", "\n    ") + "\n\n")
 	}
 
 	// Dependency Graph (Tree)
@@ -6316,6 +6385,13 @@ func (m Model) renderTimeTravelPrompt() string {
 	)
 }
 
+func (m *Model) writeClipboard(text string) error {
+	if m.clipboardWrite != nil {
+		return m.clipboardWrite(text)
+	}
+	return clipboard.Write(text, m.appConfig.Clipboard)
+}
+
 // copyIssueToClipboard copies the selected issue to the clipboard as Markdown.
 func (m *Model) copyIssueToClipboard() {
 	selected := m.detailIssue()
@@ -6330,11 +6406,7 @@ func (m *Model) copyIssueToClipboard() {
 		return
 	}
 	issue := *selected
-	writeClipboard := m.clipboardWrite
-	if writeClipboard == nil {
-		writeClipboard = clipboard.WriteAll
-	}
-	err := writeClipboard(formatIssueMarkdown(issue, m.issueMap))
+	err := m.writeClipboard(formatIssueMarkdown(issue, m.issueMap))
 	if err != nil {
 		m.statusMsg = fmt.Sprintf("❌ Clipboard error: %v", err)
 		m.statusIsError = true
@@ -6354,11 +6426,7 @@ func (m *Model) copyTreeIssueIDAndTitle() {
 		m.statusIsError = true
 		return
 	}
-	writeClipboard := m.clipboardWrite
-	if writeClipboard == nil {
-		writeClipboard = clipboard.WriteAll
-	}
-	if err := writeClipboard(issue.ID + " " + issue.Title); err != nil {
+	if err := m.writeClipboard(issue.ID + " " + issue.Title); err != nil {
 		m.statusMsg = fmt.Sprintf("❌ Clipboard error: %v", err)
 		m.statusIsError = true
 		return
@@ -6986,10 +7054,13 @@ func (m Model) renderUnifiedTitleBar(w int) string {
 		}
 		content += "/"
 		if queryText != "" {
-			content += " " + queryText
+			content += " "
 		}
 		if m.queryState.Mode() == QueryEditing {
-			content += "█"
+			runes := []rune(queryText)
+			content += string(runes[:m.queryState.caret]) + "█" + string(runes[m.queryState.caret:])
+		} else {
+			content += queryText
 		}
 	}
 	contentWidth := w - 4

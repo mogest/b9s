@@ -79,7 +79,7 @@ The tree is always present. Every issue sits under its parent, and an issue with
 |------|--------|
 | `j` `k`, `Up` `Down` | Move the cursor |
 | `h` | Collapse the issue, or go to its parent when it is already collapsed |
-| `l` | Expand the issue, or go to its first child when it is already expanded |
+| `l` | Expand the issue, or go to its first visible child when it is already expanded |
 | `p` | Go to the parent |
 | `{` `}` | Go to the first or last sibling |
 | `PgDn`, `Ctrl-B` `PgUp` | Page down and up |
@@ -126,7 +126,7 @@ Dates put the day first (`30-09`) unless the locale is month-first, as in the Un
 
 Under Created and Updated a parent ranks by its newest descendant, so an epic moves up when a subtask is added or changed ([ADR 0032](adr/0032-rank-tree-parents-by-newest-descendant-date.md)).
 
-The sort fields are priority, created, updated, title, status, type, deps, pagerank and deferred. Deferred puts the issue that comes back soonest first, and issues without a defer date last in either direction. The default comes from the [configuration file](#configuration), and the tree starts sorted by creation date, newest first.
+The sort fields are priority, created, updated, title, status, type, deps and deferred. Deferred puts the issue that comes back soonest first, and issues without a defer date last in either direction. The default comes from the [configuration file](#configuration), and the tree starts sorted by creation date, newest first.
 
 ### Other tree keys
 
@@ -151,9 +151,16 @@ The flat layout stays on `t` (ADR 0027). Backtick opens the tutorial.
 
 ## Detail pane
 
-`Enter` moves focus to the detail pane, and `Enter` or `Esc` moves it back. The focused pane has the bright border, and the footer shows its keys.
+`Enter` moves focus to the detail pane, and `Enter` or `Esc` moves it back. The focused pane has the bright border, and the footer shows its keys. The header shows the full issue ID, including the project prefix.
 
 The pane opens with a card framed in the issue's status colour: type, ID and last update (its age, with the exact local time below it), the title, then status, priority, creator and assignee. Below the card come the created date, owner, scheduling dates and labels, then the description, design, acceptance and notes as Markdown. Due and deferred-until dates include the local time in both terminal and web details, and in copied terminal Markdown. Unset scheduling dates are omitted. An issue with children lists them with a done count and a progress bar. A relations list shows the parent, blockers and the issues it blocks, then the [attachments](#attachments), and the comments come last.
+
+Status and priority badges keep their background colours in light and dark
+terminals. Badge text keeps its theme colour when its contrast against the fill
+is at least 4.5:1, otherwise it uses black or white, whichever has more contrast.
+This includes the status chip in the detail card and accounts for the terminal's
+colour depth. Monochrome terminals use their default text and background.
+Custom ANSI palettes can change the colours a terminal actually displays.
 
 Mermaid code fences render as terminal diagrams for `graph` and `flowchart` with TD, TB or LR direction, and for `sequenceDiagram` ([ADR 0030](adr/0030-render-mermaid-as-terminal-text-in-the-detail-view.md)). Other types, diagrams that fail to render, and diagrams wider than the pane stay as code. Widen the pane to retry a wide diagram. Copying an issue keeps the Mermaid source.
 
@@ -161,22 +168,56 @@ Mermaid code fences render as terminal diagrams for `graph` and `flowchart` with
 |------|--------|
 | `j` `k` | Scroll |
 | `Home`, `End` | Jump to the top, the bottom |
-| `n`, `p` | Open the next or previous sibling |
+| `n`, `p` | Open the next or previous sibling in tree detail, including children beyond the ninth |
 | `1`-`9` | Open the child with that number in the CHILDREN list. In the detail pane the digits stand for children, not projects |
 | `Backspace` | Go back to the issue a child's number was pressed on |
+| `Ctrl-P`, `:preview` | Choose another issue by ID or title and preview it in a read-only modal |
 | `c` | Copy the whole issue as Markdown |
 | `d` | Hide the pane |
 | `Enter`, `Esc` | Return to the tree |
 
+To reach any visible child from its parent's tree detail, press `1`-`9` to open
+a visible numbered child, then use `n` and `p` to move through its visible
+siblings. These keys skip hidden siblings without changing the filter.
+There is no nine-child limit. Siblings follow the tree's order, which can
+differ from the CHILDREN list's numbering.
+`Backspace` returns to the parent even after moving through siblings.
+
+If all nine numbered children are hidden by the filter, press `Enter` to return
+to the tree. If the parent is folded, press `l` to expand it.
+On the expanded parent, press `l` to select its first visible child, then
+`Enter` to open that child's detail. Use `n` and `p` to reach the other visible
+children. Child numbers and the active filter stay unchanged.
+
+From a board or graph detail, press `Esc` until the tree has focus, then `Enter`
+to open its detail before using this path.
+
+`Ctrl-P` on a list or tree row (including the flat list), or on a board card,
+previews the selected issue directly. In the detail pane, it opens a chooser
+with related and mentioned issues first. Type an ID or title to search all
+loaded issues, including those hidden by the current filter. Use `Up` and
+`Down` to select, then `Enter` to preview.
+
+The preview accepts only scrolling (`j`/`k`, arrows, page keys, `Home`/`End`),
+`n`/`p` to cycle a child issue's siblings, `Esc` to close, and `Ctrl-C` to quit.
+Sibling cycling wraps and includes loaded siblings hidden by the original
+filter. It has no issue actions. `Esc` returns directly to the original
+detail or row with its selection, query, scroll position and child history.
+`:preview` does what `Ctrl-P` does, so a [hotkey](#hotkeys) can put the
+preview on another key.
+
 ## Search
 
-Press `/` to query the loaded issues. The query field appears only while you type. Results update with every keystroke, and while the field is focused every key goes into the query, so a query letter never triggers an action.
+Press `/` to query the loaded issues. The query field appears only while you type. Results update with every keystroke. Query letters never trigger actions.
 
 | Keys | Action |
 |------|--------|
 | `Enter` | Hide the field and keep the query |
 | `/` | Edit the query again |
-| `Up`, `Down` while editing | Recall the previous or next submitted query. Down past the newest restores your draft |
+| `Left`, `Right` while editing | Move the caret through the query. Typed or pasted text inserts at the caret, and `Backspace` deletes the character before it |
+| `Up`, `Down` with a typed query | Hide the field, keep the query and move to the previous or next result |
+| `Up`, `Down` with an empty query or while browsing history | Recall the previous or next submitted query. Down past the newest restores your draft |
+| `Alt-Up`, `Alt-Down` while editing | Recall history even with a typed draft |
 | `Esc` | Clear the query |
 | `Tab` | Complete a field name, a value, a label or a word from the loaded issues |
 | `n`, `N` | Go to the next or previous match |
@@ -185,7 +226,9 @@ Press `/` to query the loaded issues. The query field appears only while you typ
 
 `/` filters, as it does in a k9s table: issues without a hit leave the view. `Ctrl-F` makes the same query find, as `/` does in a k9s YAML view: every issue stays, `n` and `N` step through the hits and unfold the branch around each one. With no query, `Ctrl-F` opens the field in find mode, so you can type straight away. The mode lasts until you press `Ctrl-F` again, also through `Esc` and new queries. Status and type keys write into the query, so in find mode they mark issues instead of hiding the rest. `&` is the occur key from `less`. See [ADR 0057](adr/0057-find-with-ctrl-f-and-occur-on-ampersand.md).
 
-History keeps the latest 100 nonempty queries submitted with `Enter`, without consecutive repeats.
+Result navigation takes precedence over history for a nonblank typed query. A blank or whitespace-only query keeps the field open for history recall. After recall starts, plain `Up` and `Down` continue through history, even though a recalled query contains text. `Enter` keeps a recalled query and returns to the results. `Alt-Up` and `Alt-Down` provide history recall from any draft. After you return to the results, plain arrows continue moving through results and `/` edits the query again.
+
+History keeps the latest 100 nonempty queries accepted with `Enter` or a result-navigation arrow, without consecutive repeats.
 Each checkout saves its history in `.beads/search-history.json` for later sessions.
 Without a checkout, history lasts for the current session. `Esc` discards a query without adding it to history.
 
@@ -244,6 +287,8 @@ The first match is placed in the upper third of the viewport, not at the bottom 
 
 `K` (close), `Delete` and `S` (set status) act on every marked issue, or on the cursor row when nothing is marked. Close and delete ask for confirmation first, and the confirmation lists the issues it covers. When the issue under the cursor disappears, the next issue takes its row.
 
+In the close confirmation, press `Enter` or `Y` to close, or `Esc` to cancel.
+
 `m`, `u`, `Backspace` and `U` keep their Emacs dired meanings, so pressing `m` several times marks consecutive issues.
 
 `V` and `Ctrl-Space` do the same thing. macOS claims `Ctrl-Space` for input-source switching by default, so `V` is the key that always works.
@@ -260,7 +305,9 @@ Every change goes through the `bd` CLI, so b9s and `bd` always agree on what is 
 | `K` | Close, after confirmation. For one issue, `C` in the dialog (Comment and close) asks for a comment, adds it, then closes | `bd close`, `bd comments add` |
 | `Delete` | Delete, after confirmation | `bd delete --force` |
 
-The edit form has the fields Title, Status, Description, Priority, Type, Assignee, Labels, Defer until and Notes, and shows the Creator in its title. `Tab` and `Shift-Tab` move between fields, and `Enter` starts a new line in Description and Notes. `→` at the end of the typed text completes an assignee or label. `Ctrl-E` opens Description or Notes in `$EDITOR` and reads the text back when the editor exits. `Esc` cancels. `Ctrl-S` saves from any field, and `Enter` saves from every field except Description and Notes. The line under the form title names these keys. A value in Defer until, such as `tomorrow` or `+3d`, runs `bd defer`.
+The edit form has the fields Title, Status, Description, Priority, Type, Assignee, Labels, Defer until and Notes, and shows the Creator in its title. `Tab` and `Shift-Tab` move between fields, and `Enter` starts a new line in Description and Notes. `→` at the end of the typed text completes an assignee or label. `Ctrl-E` opens Description or Notes in `$EDITOR` and reads the text back when the editor exits. `Esc` cancels. `Ctrl-S` saves from any field, and `Enter` saves from every field except Description and Notes. The line under the form title names these keys.
+
+Defer until shows the existing timestamp. Entering or changing a date, such as `tomorrow` or `+3d`, runs `bd defer --until` and sets the status to deferred, even if another status is selected. Clearing an existing date clears the schedule and returns a deferred issue to open, unless you select another status. Leaving the date unchanged preserves the schedule. Selecting deferred with no date defers an issue indefinitely.
 
 The view reloads by itself once `bd` has written, because b9s watches the data source. The all-projects view (`0`) is read-only.
 
@@ -337,6 +384,12 @@ Every issue carries two people, and b9s shows them as separate fields:
 
 The detail pane and the board detail show both. In the tree, `|` adds either one as a column.
 
+The terminal and web issue details also show **Close Reason** and **Metadata**
+when those fields contain data. Metadata appears as formatted JSON, including
+branch names, worktree paths and nested values. Empty metadata objects are hidden.
+Copying an issue as Markdown includes both sections. In the terminal detail pane,
+press `c` to copy the whole issue.
+
 `Ctrl-N` fills in the Assignee with you, and the form title reads `as @you`. b9s finds you as `bd` does: `BEADS_ACTOR`, then `BD_ACTOR`, then `git config user.name` in the project, then `USER`. It passes that name to `bd create --actor`, so it becomes the Creator. Changing the Assignee field changes only the assignee.
 
 ### Mapping names to people
@@ -353,6 +406,7 @@ bd config set b9s.identities '[
 - `kind` is `human`, `agent` or `pool`. Every name in `bd`'s own `claim.pools` key is a `pool` without further configuration.
 - Names match as `bd`'s claim path compares them: `.`, `_` and `-` count as one separator, so `gastown.mayor` and `gastown_mayor` are the same name.
 - A name without an entry shows as itself.
+- The detail pane, board detail and tree Creator/Assignee columns show the identity name with the stored alias beside it when they differ, for example `@alice (@asmith)`. Identical names appear once. Tree person columns normally use at least 12 cells and grow to fit, up to a quarter of the terminal width each. They shrink to fit the space left by the other columns, the row prefix and the title, while keeping their headings visible. Longer labels are truncated.
 - The assignee picker (`A`) and the edit form's suggestions list each identity once, with the counts of all its aliases. Humans come first, then agents and pools, tagged `(agent)` and `(pool)`. Filtering on a name shows issues assigned to any of its aliases.
 - An alias listed under two names is a configuration error. The first entry wins, and the health popup (`D`) reports the conflict.
 - The list lives in the project database, so every clone and lane sees the same one, and it reloads with the issues. JSONL projects have no config table and show raw names.
@@ -478,7 +532,7 @@ Selection highlights linked records and their directed wires. `[` and `]` page e
 
 `2` selects focus wires directly. `1` opens the Memory list and retained versions. The main application reuses the loaded graph. The standalone `b9s memories` command remains available for scripted reads and direct list access.
 
-Availability depends on the current project's ready Memory graph metadata and the `bd` executable on `PATH`. b9s asks that `bd` for its help output, never its version, and remembers the answer per binary. When either is missing, `M` still works and says why in one line, for example `Memories unavailable: bd at /opt/homebrew/bin/bd has no Memory Beads support`, and b9s shows no MEMORY LINKS column. The web **Memory** tab shows the same reason, and `b9s memories` prints it and exits with status 2. Run `b9s --reprobe` (or `b9s memories --reprobe`) after replacing `bd` in place. Set `B9S_MEMORY=off`, or `memory: off` in the config file, to turn Memory views off. A graph workspace still shows its Issues. No setting turns them on against a `bd` that lacks them. b9s also checks actual read results, not release or branch names. A future release with the same compatible commands and data format works without a version allowlist. Missing commands, disabled Memories, access failures, connection failures, timeouts and incompatible data receive distinct explanations with the original diagnostic. `r` retries a failed read in the integrated view.
+Availability depends on the current project's ready Memory graph metadata and the `bd` executable on `PATH`. b9s asks that `bd` for its help output, never its version, and remembers the answer per binary. When either is missing, `M` still works and says why in one line, for example `Memories unavailable: bd at /opt/homebrew/bin/bd has no Memory Beads support`, and b9s shows no MEMORY LINKS column. The web **Memory** tab shows the same reason, and `b9s memories` prints it and exits with status 2. A `bd` that does not answer within 2 seconds, which a busy machine can cause, gets no verdict: `M` says it gave no answer, a graph workspace reports the timeout instead of opening empty, and b9s asks again next time. Run `b9s --reprobe` (or `b9s memories --reprobe`) after replacing `bd` in place. Set `B9S_MEMORY=off`, or `memory: off` in the config file, to turn Memory views off. A graph workspace still shows its Issues. No setting turns them on against a `bd` that lacks them. b9s also checks actual read results, not release or branch names. A future release with the same compatible commands and data format works without a version allowlist. Missing commands, disabled Memories, access failures, connection failures, timeouts and incompatible data receive distinct explanations with the original diagnostic. `r` retries a failed read in the integrated view.
 
 | Key | View |
 |-----|------|
@@ -506,6 +560,8 @@ The relationship graph is in **Memory** in `b9s web`. `M` opens it, as in the te
 Use the **Record** picker to bring any record into view at readable size, including on a phone. [Watch the implementation evidence](videos/native-memory-relationships--feat-bd-87qs-memory-beads.mp4).
 
 The web **Layout** selector offers **Network**, **Radial** and **Columns**. Network is the default and packs connected records into both dimensions. Radial arranges records in rings. Columns groups records by kind. Each layout initially fits the graph. **Fit** restores the overview, and **Fit neighbours** frames the selected record and its immediate neighbours. Selection, Type filtering and dragged positions are kept until you change the layout or the project data changes. At overview scale, beads show readable IDs. Zoom in or select a record for its title and body.
+
+After you change **Link Type** or **Layout** with the keyboard, focus stays on that selector. Choose another option or press `Tab` to continue.
 
 ### Use the preview bd in your own repository
 
@@ -608,6 +664,7 @@ Opening a graph workspace with plain `b9s` loads its Issues from the workspace's
 | `:mouse` | | Hand the mouse to the terminal, or take it back |
 | `:layout` | | Stack the detail pane below the tree, or put it back to the right |
 | `:wrap` | | Wrap long titles onto extra lines, or truncate them again, as `v` does |
+| `:preview` | | Preview the selected issue, or choose one from the detail pane, as `Ctrl-P` does |
 | `:branch <id>` | | Select the issue and show only its top-level branch, as the first `f` does. The short id shown on screen works too |
 
 ## Steering b9s from another program
@@ -689,7 +746,7 @@ b9s reads the `.beads` directory of the current folder, or the one in `BEADS_DIR
 
 A configured Dolt server always wins, even over a newer JSONL file. If b9s cannot connect to it, b9s falls back to SQLite and then JSONL. `D` shows the active source and the connection error while the header is visible.
 
-b9s reads embedded Dolt (`bd init` without `--server`) by running `bd export` in the project, so it needs `bd` on `PATH` and nothing else. It never opens the store itself, so your own `bd` writes never wait for b9s. An `issues.jsonl` beside the store is never read in its place, and b9s does not fall back to it when `bd` fails. See [ADR 0025](adr/0025-read-embedded-dolt-through-bd-export.md). It checks the store files every `refresh.poll_interval` and reloads after each `bd` write.
+b9s reads embedded Dolt (`bd init` without `--server`) by running `bd export` in the project, so it needs `bd` on `PATH` and nothing else. It never opens the store itself, so your own `bd` writes never wait for b9s. An `issues.jsonl` beside the store is never read in its place, and b9s does not fall back to it when `bd` fails. When `bd` fails on a reload, the issues on screen stay and the status line shows the error. See [ADR 0025](adr/0025-read-embedded-dolt-through-bd-export.md). It checks the store files every `refresh.poll_interval` and reloads after each `bd` write.
 
 A project that several agents or machines write to at once is better served by a Dolt server. [Migrating embedded Dolt to a server](embedded-to-server-migration.md) explains the move.
 
@@ -712,7 +769,9 @@ b9s polls the Dolt working-set hash every 500 ms by default, so changes from `bd
 b9s reads `~/.config/b9s/config.yaml`, or `$XDG_CONFIG_HOME/b9s/config.yaml`. Every key is optional:
 
 ```yaml
+clipboard: auto         # auto, system or osc52
 ui:
+  mouse: true             # capture mouse for wheel scrolling; :mouse saves the choice
   board_epics: rail       # rail or rows; v switches
   date_order: auto        # auto, dmy or mdy: day or month first in dates (T)
   filter: ready           # all, open, closed or ready: the status filter at start (a, o, C, r)
@@ -721,7 +780,7 @@ ui:
   title_labels: false     # true shows an issue's labels as [label] before its title in the tree
   hide_key_help: false    # true leaves the key hints out of the footer; status messages still show
   sort:
-    field: created      # priority, created, updated, title, status, type, deps, pagerank or deferred
+    field: created      # priority, created, updated, title, status, type, deps or deferred
     direction: desc     # asc or desc; leave out for the field's natural order
 refresh:
   poll_interval: 500ms  # Dolt hash polling; at least 100ms; restart b9s after a change
@@ -735,9 +794,22 @@ recent_projects:        # b9s maintains this list; edit it to remove an entry
 # attachments:          # absent by default; see Attachments
 ```
 
+`clipboard: auto` tries the system clipboard utility first and falls back to
+OSC 52 when that utility returns an error. `system` uses only the system utility.
+`osc52` sends copies directly to the terminal, which can reach your local
+clipboard through SSH or a container. The choice does not depend on `DISPLAY`.
+Existing configurations without this key use `auto`.
+
+OSC 52 requires stdout to be a terminal and `TERM` to differ from `dumb`.
+Your terminal must support OSC 52 and permit clipboard writes. GNU screen
+receives DCS-wrapped chunks. The base64 payload is limited to 74,994 bytes.
+Larger copies report an error without writing a partial clipboard.
+
 The TUI polls at `poll_interval` while you use it. After two minutes without a key or mouse event, or while the terminal reports that it has lost focus, it polls at `idle_poll_interval`. After fifteen minutes it polls every 30 seconds, or at `idle_poll_interval` when that is longer. The first key after an idle period polls at once, so the screen is current before you act on it. Changes made by others while you are idle therefore show up after up to 30 seconds. `b9s web` always polls at `poll_interval`. See [ADR 0061](adr/0061-back-off-the-dolt-poll-while-the-user-is-idle.md).
 
-`s` picks another sort for the current session only. The override survives reloads and is not saved, so the next start returns to the configured sort. If the file does not parse, for example because of an unknown sort field, b9s ignores the whole file, starts with the defaults and never saves over it. See [ADR 0010](adr/0010-take-tree-sort-from-user-config.md).
+`s` picks another sort for the current session only. The override survives reloads and is not saved, so the next start returns to the configured sort. If the file does not parse, for example because of an unknown sort field, b9s prints the config path and load error to stderr, starts with the defaults and never saves over it. Edit the named file to fix the error, then restart b9s. See [ADR 0010](adr/0010-take-tree-sort-from-user-config.md).
+
+`pagerank` is not a supported sort field. A configuration that names it fails to load with an error listing the accepted fields. Choose one of the fields above.
 
 ### Hotkeys
 
@@ -757,6 +829,9 @@ hotKeys:
     shortCut: F1
     command: chore
     override: true               # F1 is the epic key until you replace it
+  preview:
+    shortCut: Ctrl-O
+    command: preview             # the issue preview; Ctrl-P keeps working
 ```
 
 `command` is anything the `:` prompt accepts. A type command (`epic`, `feature`, `task`, `bug`, `chore`) or `issues` may carry query terms, and then the command replaces the whole query: `epic status:open` shows open epics, `issues label:ui` shows every type with that label. Without terms, a type command keeps the other terms of the query and swaps the type. The same terms work at the prompt, so `:task status:open` does what that hotkey does.
@@ -797,7 +872,7 @@ b9s reads the file once at startup. See [ADR 0035](adr/0035-take-hotkeys-from-a-
 
 `b9s web` serves the project in the current folder to a responsive browser app. It opens the project the same way `b9s` does and never falls back to another one: a server started in the wrong folder exits rather than show other data.
 
-The app chooses a size class from the browser width. Phones use bottom navigation and sheets. Tablets use a left rail with the list and detail side by side. Desktop and wide monitors use a sidebar, hover states, context menus, drag on board cards and a detail pane beside the tree or board.
+The app chooses a size class from the browser width. Phones use bottom navigation and sheets. Tablets use a left rail with the list and detail side by side. Turning a tablet keeps the selection, the scroll position and the open detail, and if the new size would hide the selected row, the list scrolls just enough to show it. Desktop and wide monitors use a sidebar, hover states, context menus, drag on board cards and a detail pane beside the tree or board.
 
 ```bash
 b9s web                        # 127.0.0.1:7979, pairing on
@@ -853,7 +928,14 @@ The database password never reaches the browser. The server reads the store and 
 | Graph | The chains of blockers and blocked issues around one issue, with parent, children and discovered-from |
 | More | Projects, health, the write log, identity, pairing, board and tree options |
 
+In Search, enter a query and choose **Pin query** to save its exact text in this browser for this site.
+Clear the search field to see **Pinned queries** above the last eight applied queries.
+Choose a pin to preview its matches, then choose **Apply to tree** to filter the tree.
+Choose **Unpin** beside a saved query to remove it from **Pinned queries**.
+
 The chips under the header are the status filters and the Ready filter from the TUI, with counts. The type chips, Epic, Feature, Task, Bug and Chore, set `type:<name>` in the shared query. Tap another type to replace the type terms, including negated terms, while keeping other query terms. Tap the sole selected type again to clear it. Typed queries select the same chips, and the query survives a reload. Scroll the chip row sideways on a phone to reach every filter.
+
+The tree pane has tree and flat list layouts. `t`, or a tap on its active tab, switches between them. The browser remembers this choice per project. A positive or negated `type:` predicate forces the flat list without changing that choice. Clearing the predicate restores the saved layout. The list has one row per matching issue, no parent context or indentation, and sorts across the hierarchy. Folding keys do nothing in the list.
 
 The ● dot turns red when the live connection or the data source has a problem, and a banner then says the list shows the last snapshot.
 
@@ -895,16 +977,18 @@ No gesture starts in the outer 24 px of the screen, because iOS and Android use 
 
 The address shows the view and the open issue, for example `#/board/bd-12`. A reload or a shared link opens the same place. Moving the cursor or swiping to a sibling replaces the open issue rather than adding a step, so one Back closes the detail.
 
+Choose **Copy issue link** from the issue’s **More** sheet, a row’s swipe actions, or its desktop context menu. The link opens the issue in the project that this `b9s web` instance currently serves. Use the project picker to switch the checkout for all tabs. If the server requires pairing, pair the receiving browser first.
+
 ### Laptop, desktop and iPad
 
 A window at least 768 px wide, the tablet, desktop and wide size classes of ADR 0052, shows the whole board at once, and the views move from the bottom bar to a rail at the left. Every column sits side by side, and each epic is a swimlane across them. As in the TUI, the board opens on the epic rail: the first column holds one cell per epic, level with its lane, with the same facts as the TUI's epic cell: the first sentence of its description, done/total and the open P0 and P1 count, the in-progress, waiting and ready counts, and its labels, owner, due date and last change. Each issue is one line with its type, ID, title and the `blocked`, `lane`, `blocks` and `P0` or `P1` tags, and a card sits indented below its parent when both are in the same cell. The selected card opens to show its meta line. Each lane has three heights, and the arrow in its epic cell or `Tab` steps through them. Compact, where every lane starts, is as tall as the epic cell and never shorter than three cards. Open grows until the Open and In progress cells show all their cards. Full is as tall as the lane's tallest cell. A cell with more cards than its lane's height shows the cards that fit, and a fade marks each edge with more cards past it. Only the cell that holds the cursor's card scrolls and shows a scroll bar, and the cursor keys scroll it to keep the selected card in view. Over any other cell the wheel scrolls the board, and a click on a card brings the cursor, and the scrolling, to its cell ([ADR 0054](adr/0054-scroll-only-the-cursors-cell-in-the-web-epic-rail.md)). `Shift-Tab` steps every lane together, and first brings lanes at different heights back to Compact. Grouped by priority, a lane has only Compact and Full ([ADR 0053](adr/0053-step-epic-rail-lanes-through-three-heights.md)). `v` switches to epic rows, a header row above each lane, and the choice stays. The detail opens as a panel on the right, below the filter chips, so the board stays in view beside it. On a tablet, upright or on its side, the list keeps a pane of 300 to 420 px at the left and the detail takes the rest, and a hardware keyboard works the split with the same keys as a desktop. `\` or the panel's ⤢ button widens it over the views, with the rail still in reach, and again makes it a panel. A phone stacks the columns as foldable boxes instead. The tests run this layout in current Chrome, Safari and Firefox.
 
-From 1280 px, the desktop and wide classes, the rail is a sidebar with the project above the views and the connection below them, the detail is a pane beside the tree or the board rather than a panel over it, rows and cards light up under the mouse, and sheets open as a dialog in the middle of the window. A right click on a row, a card or an epic cell, or `Menu` and `Shift-F10` for the cursor row, opens a menu with the swipe actions: open, start or stop, set status, close, edit, comment, copy ID, mark, more and delete. The arrows or `j` and `k` walk it, `Enter` picks and `Esc` closes.
+From 1280 px, the desktop and wide classes, the rail is a sidebar with the project above the views and the connection below them, the detail is a pane beside the tree or the board rather than a panel over it, rows and cards light up under the mouse, and sheets open as a dialog in the middle of the window. A right click on a row, a card or an epic cell, or `Menu` and `Shift-F10` for the cursor row, opens a menu with the swipe actions: open, start or stop, set status, close, edit, comment, copy ID, copy issue link, mark, more and delete. The arrows or `j` and `k` walk it, `Enter` picks and `Esc` closes.
 
 | Input | Effect |
 |-------|--------|
 | Drag a card with the mouse | Move it to the column under the pointer. The board scrolls when the pointer is near an edge |
-| Right-click a row, a card or an epic cell | The context menu: open, start or stop, set status, close, edit, comment, copy ID, mark, more and delete. `Menu` or `Shift-F10` opens it for the cursor row |
+| Right-click a row, a card or an epic cell | The context menu: open, start or stop, set status, close, edit, comment, copy ID, copy issue link, mark, more and delete. `Menu` or `Shift-F10` opens it for the cursor row |
 | Click a column header | Fold it into a rail; click the rail to unfold it |
 | Click an epic cell | Open the epic. Its arrow steps the lane's height: ▸ Compact, ▿ Open, ▾ Full |
 | Click a lane header (epic rows) | Its ▾ or epic ID opens the epic; the rest of the header, title included, folds or unfolds the lane |
@@ -913,7 +997,7 @@ From 1280 px, the desktop and wide classes, the rail is a sidebar with the proje
 | `Tab`, `Shift-Tab` | Step the height of the selected card's or epic's lane, or of every lane. On epic rows they fold or unfold the lane |
 | `v` | Switch between the epic rail and epic rows |
 | `j` `k`, `Down` `Up` | Move the cursor through the column |
-| `Ctrl-D` `PgDn`, `Ctrl-U` `Ctrl-B` `PgUp` | Move the cursor about a third of the board down or up its column |
+| `Ctrl-D` `Ctrl-F` `PgDn`, `Ctrl-U` `Ctrl-B` `PgUp` | Move the cursor about a third of the board down or up its column |
 | `Enter` | Open the detail panel. With it open, the cursor keys change the issue it shows |
 | `\` | Switch the detail between a side panel and the full width |
 | `z`, `Z` | Fold the cursor's column into a rail, unfold every column |
@@ -923,34 +1007,39 @@ On a touch screen, a long press on a card still starts the drag.
 
 ### Keyboard
 
-With a keyboard, the web UI takes the TUI's keys, with the same case-sensitive meaning. `?` shows the list in the app. Keys do nothing while a text field has focus, and with a sheet open only `Esc` works: it closes the sheet.
+With a keyboard, the web UI takes the TUI's case-sensitive shortcuts. `?` shows the keys. The backtick opens the gesture guide. Text fields accept normal typing. `Esc` closes a sheet, and `Ctrl-S` saves an edit or create form from any field.
 
 | Keys | Effect |
 |------|--------|
-| `j` `k`, `Down` `Up`, `PgDn` `Ctrl-B` `PgUp`, `Ctrl-D` `Ctrl-U`, `Home` `End` | Move the tree cursor, by a row, a page or half a page, or to the top or bottom |
+| `j` `k`, `Down` `Up`, `Ctrl-F` `Ctrl-B` `PgDn` `PgUp`, `Ctrl-D` `Ctrl-U`, `Home` `End` | Move the tree cursor, by a row, a page or half a page, or to the top or bottom |
 | `PgDn` `PgUp` | Scroll a pane without a cursor by a page: a sheet, a Memory record, the detail as a phone's sheet or at full width, or the graph. Beside the list, the detail leaves them to the tree cursor |
 | `h` `l`, `Tab`, `Shift-Tab`, `X` `Z` `Ctrl-A` | Collapse or expand, fold the issue, fold the whole tree, expand all, collapse all, switch |
 | `p` `{` `}` | Go to the parent, the first sibling, the last sibling |
 | `o` `C` `r` `a` | Show open, closed, ready or all issues |
-| `/`, `n` `N`, `Ctrl-F`, `&` | Search, next or previous match, filter or find, only the matches without their ancestors |
+| `/`, `n` `N`, `&` or `O` | Search, next or previous match, toggle whether the tree includes the matches' ancestors |
 | `f`, `x` | Show only the cursor's branch or subtree; again undoes it |
 | `s`, `\|`, `v`, `F` | Sort, columns, wrap titles, follow live changes |
-| `Space`, `V`, `u`, `Ctrl-\` | Mark, mark a range, unmark, clear the marks |
+| `Space` or `m`, `V` or `Ctrl-Space`, `u`, `Ctrl-\` or `U` | Mark, mark a range, unmark, clear the marks |
 | `Enter` `d`, `e`, `S`, `K`, `Delete` or `Cmd-Backspace`, `c` | Open the detail, edit, status, close, delete, copy the ID and title. A Mac keyboard has no `Delete` key, and `Backspace` alone goes back |
 | `Ctrl-N` | Create an issue |
 | `b`, `M`, `g`, `Esc` | Board, Memory graph, dependency graph of the cursor, back |
+| `t` | Open the tree pane, or switch its saved tree/list layout. A `type:` predicate keeps the list visible |
 | `1`-`9`, `0`, `L` `A` `P` | Toggle a label or assignee filter, or open a project, all projects; `L` `A` `P` choose what the digits stand for |
+| `[` `]` | Move the nine numbered label or assignee slots back or forward by one |
 | `F1` `F2` `F3` `F4` | Show only epics, features, tasks or bugs; the same key again shows every type |
 | `Ctrl-E` `H`, `D`, `Ctrl-R` `F5` | Hide the header chips, source health, reload |
 | Detail: `n` `p`, `c`, `d` | Next or previous sibling, copy as Markdown, close |
 | Detail: `1`-`9`, `Backspace` | Open the child with that number, instead of a project; go back to the issue before |
-| Detail: `e`, `O` | Edit the issue the detail shows; open it as a read-only Markdown file in `$VISUAL` or `$EDITOR`, with any backend (the footer lists `n` `p` only in the tree and `Backspace` only after opening a child) |
+| Detail: `\` | Switch between the two detail sizes |
+| `E`, `G` | Return to the tree, move to the last row in the tree or the current board column |
+| Memory: `J` `K`, `q` | Scroll the open record down or up by one line, return to the tree |
 | Board: `o` `i` `C`, `r`, `c` | Toggle open, in progress, closed; ready; the closed column |
 | Board: `s`, `v`, `e` | Group by status, priority or type; epic rows or rail; hide empty columns |
 | Board: `y`, `f`, `{` `}`, `Tab`, `Shift-Tab` | Copy the ID, show the branch, previous or next epic, step the lane's height or every lane's (epic rows and a phone fold them) |
-| Board: `Ctrl-D` `PgDn`, `Ctrl-U` `Ctrl-B` `PgUp` | Move the cursor about a third of the board down or up its column |
+| Board: `Ctrl-D` `Ctrl-F` `PgDn`, `Ctrl-U` `Ctrl-B` `PgUp` | Move the cursor about a third of the board down or up its column |
+| Board: `Home`, `End` or `$` | Move to the first or last item in the current column |
 
-The browser keeps a few keys, so the web UI does not use them. `Ctrl-C` copies instead of quitting, and `Ctrl-W` closes the tab. `\` `<` `>` lay out TUI panes, which the web UI does not have. Chrome on Windows and Linux takes `Ctrl-N` for a new window: use the `+` button there.
+The browser keeps `Ctrl-C` for Copy and `Ctrl-W` for Close Tab. The terminal uses `<` and `>` to resize its panes. Chrome on Windows and Linux takes `Ctrl-N` for a new window. Use the `+` button there.
 
 ### Writes
 
@@ -960,7 +1049,7 @@ Every write is the same `bd` command the TUI runs, in the project's checkout, as
 
 The mouse wheel moves through issues and scrolls the detail pane. Because b9s captures the mouse for this, a drag does not select text, and in tmux with `mouse on` the drag goes to b9s instead of starting copy mode.
 
-Type `:mouse` to hand the mouse to the terminal, so a drag selects text. Type `:mouse` again to scroll with the wheel. Without it, hold the terminal's override key while you drag: `Option` in iTerm2, `Shift` in most other terminals. See [ADR 0003](adr/0003-capture-mouse-wheel-with-shift-selection.md).
+Type `:mouse` to hand the mouse to the terminal, so a drag selects text. Type `:mouse` again to scroll with the wheel. The choice is saved as `ui.mouse` in `config.yaml` and applies on the next start. Set `ui.mouse: false` to start with terminal text selection. The default is `true`, for wheel scrolling. Without it, hold the terminal's override key while you drag: `Option` in iTerm2, `Shift` in most other terminals. See [ADR 0003](adr/0003-capture-mouse-wheel-with-shift-selection.md).
 
 A tmux binding that opens b9s with a query in a new window:
 

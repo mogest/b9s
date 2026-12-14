@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vanderheijden86/b9s/internal/bdrun"
+	"github.com/vanderheijden86/b9s/internal/bdrun/bdruntest"
 )
 
 // doltJournalName is the file name Dolt gives the chunk journal.
@@ -267,9 +270,10 @@ func TestLoadFromSource_GraphWorkspaceWithStockBdSkipsTheMemoryGraph(t *testing.
 	memoryGraphs.Unlock()
 	writeFile(t, filepath.Join(beadsDir, "metadata.json"),
 		`{"backend":"dolt","dolt_mode":"embedded","dolt_database":"emb","graph_mode":"link","graph_ready":true}`)
-	log := onPath(t, stockHelpAnswer+`[ "$1" = export ] || exit 2
+	log := onPath(t, `[ "$1" = export ] || exit 2
 echo '{"_type":"issue","id":"emb-1","title":"Live","status":"open","priority":1,"issue_type":"task"}'
 `)
+	bdruntest.SeedMemoryProbe(t, bdrun.MemoryDialectNone)
 
 	issues, err := LoadFromSource(DataSource{Type: SourceTypeDoltEmbedded, Path: storeDir, Database: "emb"})
 
@@ -293,7 +297,8 @@ func TestLoadFromSource_MemoryLeverKeepsGraphWorkspaceIssues(t *testing.T) {
 	_, beadsDir, storeDir := newEmbeddedProject(t)
 	writeFile(t, filepath.Join(beadsDir, "metadata.json"),
 		`{"backend":"dolt","dolt_mode":"embedded","dolt_database":"emb","graph_mode":"link","graph_ready":true}`)
-	onPath(t, probeHelpAnswer+graphFixtureScript)
+	onPath(t, graphFixtureScript)
+	bdruntest.SeedMemoryProbe(t, bdrun.MemoryDialectPreviewV2)
 	t.Setenv(MemoryLeverEnv, "off")
 
 	issues, err := LoadFromSource(DataSource{Type: SourceTypeDoltEmbedded, Path: storeDir, Database: "emb"})
@@ -306,5 +311,24 @@ func TestLoadFromSource_MemoryLeverKeepsGraphWorkspaceIssues(t *testing.T) {
 	}
 	if MemoryWorkspaceFor(beadsDir) {
 		t.Error("MemoryWorkspaceFor = true with Memory turned off, want false")
+	}
+}
+
+// A graph workspace refuses bd export, so when bd does not answer the Memory
+// probe in time the load must say so. Taking the export instead loads nothing,
+// or fails for a reason that is not the cause.
+func TestLoadFromSource_GraphWorkspaceReportsAnUnansweredProbe(t *testing.T) {
+	_, beadsDir, storeDir := newEmbeddedProject(t)
+	writeFile(t, filepath.Join(beadsDir, "metadata.json"),
+		`{"backend":"dolt","dolt_mode":"embedded","dolt_database":"emb","graph_mode":"link","graph_ready":true}`)
+	log := onPath(t, slowHelpAnswer+graphFixtureScript)
+
+	issues, err := LoadFromSource(DataSource{Type: SourceTypeDoltEmbedded, Path: storeDir, Database: "emb"})
+
+	if !errors.Is(err, bdrun.ErrTimeout) {
+		t.Fatalf("LoadFromSource = %d issues, err %v; want an error wrapping bdrun.ErrTimeout", len(issues), err)
+	}
+	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "export") {
+		t.Errorf("bd calls = %q, want no bd export on a graph workspace", calls)
 	}
 }

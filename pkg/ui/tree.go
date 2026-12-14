@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/viewport"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/vanderheijden86/b9s/internal/datasource"
 	"github.com/vanderheijden86/b9s/pkg/identity"
 	"github.com/vanderheijden86/b9s/pkg/model"
@@ -324,17 +325,19 @@ func (c TreeColumn) String() string {
 }
 
 type treeColumnLayout struct {
-	dispatch   bool
-	priority   bool
-	creator    bool
-	assignee   bool
-	created    bool
-	updated    bool
-	deferred   bool
-	due        bool
-	decisions  bool
-	id         bool
-	maxIDWidth int
+	dispatch      bool
+	priority      bool
+	creator       bool
+	assignee      bool
+	created       bool
+	updated       bool
+	deferred      bool
+	due           bool
+	decisions     bool
+	id            bool
+	maxIDWidth    int
+	creatorWidth  int
+	assigneeWidth int
 }
 
 // IssueTreeNode represents a node in the hierarchical issue tree
@@ -382,7 +385,7 @@ type TreeModel struct {
 	currentFilter      string                  // "all", "open", "closed", "ready"
 	labelFilter        string                  // "" = no label filter, "bug" = filter to label (bd-dlqi)
 	assigneeFilter     string                  // "" = no assignee filter (bd-gs45.1)
-	identities         *identity.Registry      // resolves assignee aliases for the filter
+	identities         *identity.Registry      // resolves people and assignee filters
 	issueQuery         IssueQuery              // Shared ID/title/facet query owned by Model
 	findMode           bool                    // The query marks hits and filters nothing
 	filterMatches      map[string]bool         // Issue IDs that match the filter
@@ -390,9 +393,6 @@ type TreeModel struct {
 	appliedFilterKey   string                  // filterKey whose context ancestors were last opened
 	contextDescendants map[string]bool         // Descendant IDs of query hits shown for context (dimmed) (bd-xkxb)
 	globalIssueMap     map[string]*model.Issue // Reference to global issue map (for blocker checks in "ready" filter)
-
-	// PageRank scores for sort-by-pagerank (bd-x3l)
-	pageRankScores map[string]float64 // Issue ID -> PageRank score (set externally)
 
 	// Sort popup state (bd-t4e)
 	sortPopupOpen   bool // Is the sort popup overlay visible?
@@ -1039,14 +1039,6 @@ func (t *TreeModel) compareByField(a, b *model.Issue) bool {
 		if aDeps != bDeps {
 			return aDeps < bDeps
 		}
-	case SortFieldPageRank:
-		// PageRank is stored externally in graph analysis, not on Issue directly.
-		// Use the pageRankScores map if available; otherwise equal (falls to tiebreak).
-		aRank := t.getPageRank(a.ID)
-		bRank := t.getPageRank(b.ID)
-		if aRank != bRank {
-			return aRank < bRank
-		}
 	}
 	// Tiebreak: fall back to ID for stable ordering
 	return a.ID < b.ID
@@ -1330,19 +1322,6 @@ func (t *TreeModel) RenderColumnPopup() string {
 		Padding(0, 1)
 	titleStyle := r.NewStyle().Foreground(t.theme.Primary).Bold(true)
 	return boxStyle.Render(titleStyle.Render("Columns")+"\n"+content) + "\n"
-}
-
-// SetPageRankScores sets externally-computed PageRank scores for sort-by-pagerank (bd-x3l).
-func (t *TreeModel) SetPageRankScores(scores map[string]float64) {
-	t.pageRankScores = scores
-}
-
-// getPageRank returns the PageRank score for an issue ID, or 0 if not available.
-func (t *TreeModel) getPageRank(id string) float64 {
-	if t.pageRankScores == nil {
-		return 0
-	}
-	return t.pageRankScores[id]
 }
 
 // SetGlobalIssueMap provides the global issue map for blocker resolution in filters (bd-e3w).
@@ -1826,17 +1805,7 @@ func (t *TreeModel) RenderHeader() string {
 	return t.renderHeader(t.resolveColumnLayout())
 }
 
-func (t *TreeModel) renderHeader(layout treeColumnLayout) string {
-	width := t.width
-	if width <= 0 {
-		width = 80
-	}
-	headerStyle := t.theme.Renderer.NewStyle().
-		Foreground(lipgloss.AdaptiveColor{Light: "#333333", Dark: "#F8F8F2"}).
-		Bold(true).
-		Width(width)
-
-	// Mode/filter badges
+func (t *TreeModel) headerIssuePrefix() string {
 	modeBadge := ""
 	if t.IsListView() {
 		modeBadge = "[LIST] "
@@ -1857,14 +1826,10 @@ func (t *TreeModel) renderHeader(layout treeColumnLayout) string {
 	if leftPrefixWidth < issueCol {
 		leftPrefix += strings.Repeat(" ", issueCol-leftPrefixWidth)
 	}
-	leftPrefix += "Issue"
+	return leftPrefix + "Issue"
+}
 
-	// The sort badge sits beside the Issue label rather than over a column,
-	// because the sort field and the column contents are independent.
-	sortBadge := fmt.Sprintf(" [%s %s]", t.sortField.String(), t.sortDirection.Indicator())
-
-	// Right side matches the row. The dispatcher-owned stage gets its own
-	// column on layouts wide enough to keep the issue title useful.
+func (layout treeColumnLayout) headerColumns() string {
 	rightParts := make([]string, 0, 10)
 	if layout.priority {
 		rightParts = append(rightParts, fmt.Sprintf("%-*s", treePriorityColumnWidth, "PRI"))
@@ -1873,10 +1838,10 @@ func (t *TreeModel) renderHeader(layout treeColumnLayout) string {
 		rightParts = append(rightParts, fmt.Sprintf("%-12s", strings.ToUpper(dispatchColumnName)))
 	}
 	if layout.creator {
-		rightParts = append(rightParts, fmt.Sprintf("%-*s", treePersonColumnWidth, "CREATOR"))
+		rightParts = append(rightParts, fmt.Sprintf("%-*s", layout.creatorWidth, "CREATOR"))
 	}
 	if layout.assignee {
-		rightParts = append(rightParts, fmt.Sprintf("%-*s", treePersonColumnWidth, "ASSIGNEE"))
+		rightParts = append(rightParts, fmt.Sprintf("%-*s", layout.assigneeWidth, "ASSIGNEE"))
 	}
 	for _, column := range layout.timeColumns() {
 		rightParts = append(rightParts, fmt.Sprintf("%*s", treeTimeColumnWidth, strings.ToUpper(column.String())))
@@ -1887,13 +1852,30 @@ func (t *TreeModel) renderHeader(layout treeColumnLayout) string {
 	if layout.id {
 		rightParts = append(rightParts, fmt.Sprintf("%-*s", layout.maxIDWidth, "ID"))
 	}
-	rightSide := strings.Join(rightParts, "  ")
+	return strings.Join(rightParts, "  ")
+}
+
+func (t *TreeModel) renderHeader(layout treeColumnLayout) string {
+	width := t.width
+	if width <= 0 {
+		width = 80
+	}
+	headerStyle := t.theme.Renderer.NewStyle().
+		Foreground(lipgloss.AdaptiveColor{Light: "#333333", Dark: "#F8F8F2"}).
+		Bold(true).
+		Width(width)
+	leftPrefix := t.headerIssuePrefix()
+
+	// The sort badge sits beside the Issue label rather than over a column,
+	// because the sort field and the column contents are independent.
+	sortBadge := fmt.Sprintf(" [%s %s]", t.sortField.String(), t.sortDirection.Indicator())
+	rightSide := layout.headerColumns()
 	rightWidth := lipgloss.Width(rightSide)
 
 	if lipgloss.Width(leftPrefix)+lipgloss.Width(sortBadge)+rightWidth+2 <= width {
 		leftPrefix += sortBadge
 	}
-	leftPrefixWidth = lipgloss.Width(leftPrefix)
+	leftPrefixWidth := lipgloss.Width(leftPrefix)
 
 	// Fill space between "Issue" label and right columns.
 	// Keep the right cluster offset in sync with renderNode() so "ID" starts on
@@ -1944,25 +1926,11 @@ func (t *TreeModel) renderNode(node *IssueTreeNode, isSelected bool, maxIDWidth 
 	return t.renderNodeWithLayout(node, isSelected, layout)
 }
 
-func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, layout treeColumnLayout) string {
-	if node == nil || node.Issue == nil {
-		return ""
-	}
-
+// renderNodePrefix is shared with column sizing so decorations and hierarchy
+// consume the same space in the budget and in the rendered row.
+func (t *TreeModel) renderNodePrefix(node *IssueTreeNode, isSelected bool) string {
 	rawIssue := node.Issue
-	displayIssue := sanitizeIssueForTerminal(*rawIssue)
-	issue := &displayIssue
 	r := t.theme.Renderer
-	width := t.width
-	if width <= 0 {
-		width = 80
-	}
-	// Reduce width by 1 to prevent terminal wrapping on the exact edge,
-	// and by selectionGutterWidth so all rows (selected and non-selected)
-	// render at the same content width — the gutter is filled by the
-	// Selected style's border+padding or by blank padding (bd-6yz).
-	width = width - 1 - selectionGutterWidth
-
 	var leftSide strings.Builder
 
 	// ── Mark indicator (bd-cz0) ──
@@ -1982,13 +1950,13 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 	leftSide.WriteString(" ")
 
 	// ── Type icon (JIRA-style, bd-arxp) ──
-	typeIcon, typeIconColor := t.theme.GetTypeIcon(string(issue.IssueType))
+	typeIcon, typeIconColor := t.theme.GetTypeIcon(sanitizeTerminalLine(string(rawIssue.IssueType)))
 	typeIconStyle := r.NewStyle().Foreground(typeIconColor)
 	leftSide.WriteString(typeIconStyle.Render(typeIcon))
 	leftSide.WriteString(" ")
 
 	// ── Status badge (polished, matching delegate) ──
-	statusBadge := RenderStatusBadge(string(issue.Status))
+	statusBadge := RenderStatusBadge(sanitizeTerminalLine(string(rawIssue.Status)))
 	leftSide.WriteString(statusBadge)
 	leftSide.WriteString(" ")
 
@@ -2000,6 +1968,33 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 	blockerStyle := r.NewStyle().Foreground(t.theme.Highlight)
 	leftSide.WriteString(blockerStyle.Render(fmt.Sprintf("%-3s", blockerBadge)))
 	leftSide.WriteString(" ")
+
+	if t.bookmarks[rawIssue.ID] {
+		bookmarkStyle := r.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B8860B", Dark: "#F1FA8C"})
+		leftSide.WriteString(bookmarkStyle.Render("\u2605"))
+		leftSide.WriteString(" ")
+	}
+	return leftSide.String()
+}
+
+func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, layout treeColumnLayout) string {
+	if node == nil || node.Issue == nil {
+		return ""
+	}
+
+	rawIssue := node.Issue
+	displayIssue := sanitizeIssueForTerminal(*rawIssue)
+	issue := &displayIssue
+	r := t.theme.Renderer
+	width := t.width
+	if width <= 0 {
+		width = 80
+	}
+	// The spare terminal cell prevents wrapping at the right edge.
+	width = width - 1 - selectionGutterWidth
+
+	var leftSide strings.Builder
+	leftSide.WriteString(t.renderNodePrefix(node, isSelected))
 
 	// ── Calculate fixed widths (ID moved to right side, bd-03l) ──
 	// Measure the rendered prefix so multi-width icons and styled badges cannot
@@ -2031,10 +2026,10 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 		personStyle = r.NewStyle().Foreground(darkFg)
 	}
 	if layout.creator {
-		rightParts = append(rightParts, personStyle.Render(formatPersonCell(issue.CreatedBy)))
+		rightParts = append(rightParts, personStyle.Render(formatPersonCell(personLabel(t.identities, rawIssue.CreatedBy), layout.creatorWidth)))
 	}
 	if layout.assignee {
-		rightParts = append(rightParts, personStyle.Render(formatPersonCell(issue.Assignee)))
+		rightParts = append(rightParts, personStyle.Render(formatPersonCell(personLabel(t.identities, rawIssue.Assignee), layout.assigneeWidth)))
 	}
 	timeStyle := t.theme.MutedText
 	if isSelected {
@@ -2060,15 +2055,6 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 	}
 	rightWidth = lipgloss.Width(strings.Join(rightParts, "  "))
 
-	// ── Bookmark indicator (bd-k4n) ──
-	isBookmarked := t.bookmarks[rawIssue.ID]
-	if isBookmarked {
-		bookmarkStyle := r.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B8860B", Dark: "#F1FA8C"})
-		leftSide.WriteString(bookmarkStyle.Render("\u2605"))
-		leftSide.WriteString(" ")
-		fixedWidth += 2 // account for the star + space in width calculation
-	}
-
 	labelPrefix := ""
 	if t.titleLabels {
 		for _, label := range issue.Labels {
@@ -2079,8 +2065,8 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 
 	// ── Title (fills remaining space) ──
 	titleWidth := width - fixedWidth - rightWidth - labelWidth - 2
-	if titleWidth < 5 {
-		titleWidth = 5
+	if titleWidth < treeMinTitleWidth {
+		titleWidth = treeMinTitleWidth
 	}
 
 	var continuation []string
@@ -2148,9 +2134,10 @@ func (t *TreeModel) renderNodeWithLayout(node *IssueTreeNode, isSelected bool, l
 
 	leftSide.WriteString(titlePortion)
 
-	// Apply row width clamping
+	// Style.Width word-wraps an over-wide row onto a second line, which shifts
+	// every row below it. Cut the row first so Width only pads.
 	rowStyle := r.NewStyle().Width(width).MaxWidth(width)
-	rows := []string{rowStyle.Render(leftSide.String())}
+	rows := []string{rowStyle.Render(ansi.Truncate(leftSide.String(), width, ""))}
 
 	// Continuation lines start under the title so the columns to the left
 	// stay readable as one block per issue.
@@ -2228,6 +2215,40 @@ func (t *TreeModel) resolveColumnLayout() treeColumnLayout {
 	if layout.id {
 		layout.maxIDWidth = t.displayedMaxIDWidth()
 	}
+	layout.creatorWidth, layout.assigneeWidth = treePersonColumnWidth, treePersonColumnWidth
+	// Viewport budgets assume one line per unwrapped issue. Person columns
+	// share the space left by the header, row prefix and minimum title.
+	personLimit := max(treePersonColumnWidth, effectiveWidth/4)
+	if layout.creator || layout.assignee {
+		leftBudget := lipgloss.Width(t.headerIssuePrefix()) + 2
+		for _, node := range t.flatList {
+			if node == nil || node.Issue == nil {
+				continue
+			}
+			rowBudget := 1 + selectionGutterWidth + lipgloss.Width(t.renderNodePrefix(node, false)) + treeMinTitleWidth + 2
+			leftBudget = max(leftBudget, rowBudget)
+			if layout.creator {
+				layout.creatorWidth = min(personLimit, max(layout.creatorWidth, lipgloss.Width(personLabel(t.identities, node.Issue.CreatedBy))))
+			}
+			if layout.assignee {
+				layout.assigneeWidth = min(personLimit, max(layout.assigneeWidth, lipgloss.Width(personLabel(t.identities, node.Issue.Assignee))))
+			}
+		}
+		overflow := leftBudget + lipgloss.Width(layout.headerColumns()) - effectiveWidth
+		for overflow > 0 {
+			shrinkCreator := layout.creator && layout.creatorWidth > len("CREATOR")
+			shrinkAssignee := layout.assignee && layout.assigneeWidth > len("ASSIGNEE")
+			if !shrinkCreator && !shrinkAssignee {
+				break
+			}
+			if shrinkCreator && (!shrinkAssignee || layout.creatorWidth >= layout.assigneeWidth) {
+				layout.creatorWidth--
+			} else {
+				layout.assigneeWidth--
+			}
+			overflow--
+		}
+	}
 	t.columnLayoutCache = layout
 	t.columnLayoutValid = true
 	return layout
@@ -2288,15 +2309,17 @@ func formatPriorityCell(priority int) string {
 	return fmt.Sprintf("%-*s", treePriorityColumnWidth, fmt.Sprintf("P%d", priority))
 }
 
-// treePersonColumnWidth fits "@" plus an eleven-rune name; longer names end in "…".
+// treePersonColumnWidth is the preferred width before labels need more room.
 const treePersonColumnWidth = 12
 
-func formatPersonCell(name string) string {
-	if name == "" {
-		return strings.Repeat(" ", treePersonColumnWidth)
+const treeMinTitleWidth = 5
+
+func formatPersonCell(label string, width int) string {
+	if label == "" {
+		return strings.Repeat(" ", width)
 	}
-	cell := truncateRunesHelper("@"+name, treePersonColumnWidth, "…")
-	return fmt.Sprintf("%-*s", treePersonColumnWidth, cell)
+	cell := truncateRunesHelper(label, width, "…")
+	return cell + strings.Repeat(" ", max(0, width-lipgloss.Width(cell)))
 }
 
 // The absolute layouts show the date and the time to the minute in local time.
@@ -2717,51 +2740,43 @@ func (t *TreeModel) getSiblings(node *IssueTreeNode) []*IssueTreeNode {
 	return node.Parent.Children
 }
 
-// NextSibling moves cursor to the next sibling at the same depth (bd-ryu).
-// If already at the last sibling, does nothing.
+// NextSibling moves cursor to the next visible sibling at the same depth.
+// If already at the last visible sibling, does nothing.
 func (t *TreeModel) NextSibling() {
 	node := t.SelectedNode()
 	if node == nil {
 		return
 	}
 
-	siblings := t.getSiblings(node)
-	for i, s := range siblings {
-		if s == node && i < len(siblings)-1 {
-			next := siblings[i+1]
-			// Find next sibling in flatList
-			for j, n := range t.flatList {
-				if n == next {
-					t.cursor = j
-					t.ensureCursorVisible()
-					return
-				}
-			}
+	for i := t.cursor + 1; i < len(t.flatList); i++ {
+		next := t.flatList[i]
+		if next.Depth < node.Depth {
+			return
+		}
+		if next.Parent == node.Parent {
+			t.cursor = i
+			t.ensureCursorVisible()
 			return
 		}
 	}
 }
 
-// PrevSibling moves cursor to the previous sibling at the same depth (bd-ryu).
-// If already at the first sibling, does nothing.
+// PrevSibling moves cursor to the previous visible sibling at the same depth.
+// If already at the first visible sibling, does nothing.
 func (t *TreeModel) PrevSibling() {
 	node := t.SelectedNode()
 	if node == nil {
 		return
 	}
 
-	siblings := t.getSiblings(node)
-	for i, s := range siblings {
-		if s == node && i > 0 {
-			prev := siblings[i-1]
-			// Find prev sibling in flatList
-			for j, n := range t.flatList {
-				if n == prev {
-					t.cursor = j
-					t.ensureCursorVisible()
-					return
-				}
-			}
+	for i := t.cursor - 1; i >= 0; i-- {
+		prev := t.flatList[i]
+		if prev.Depth < node.Depth {
+			return
+		}
+		if prev.Parent == node.Parent {
+			t.cursor = i
+			t.ensureCursorVisible()
 			return
 		}
 	}
@@ -2954,7 +2969,7 @@ func (t *TreeModel) ExpandToLevel(level int) {
 
 // ExpandOrMoveToChild handles the → / l key:
 // - If node has children and is collapsed: expand it
-// - If node has children and is expanded: move to first child
+// - If node has children and is expanded: move to first visible child
 // - If node is a leaf: do nothing
 func (t *TreeModel) ExpandOrMoveToChild() {
 	node := t.SelectedNode()
@@ -2969,10 +2984,8 @@ func (t *TreeModel) ExpandOrMoveToChild() {
 		t.saveState() // Persist expand/collapse state (bv-19vz)
 		t.ensureCursorVisible()
 	} else {
-		// Move to first child
-		// Find first child in flatList (should be right after current node)
 		for i, n := range t.flatList {
-			if n == node.Children[0] {
+			if n.Parent == node {
 				t.cursor = i
 				t.ensureCursorVisible()
 				return

@@ -6,9 +6,42 @@
 
 import type { Page } from "@playwright/test";
 import { sizeClassOf } from "../src/util";
-import { expect, open, row, SAMPLE, settled, test, type FixtureIssue } from "./harness";
+import { expect, open, row, SAMPLE, settled, test, type FixtureIssue, type Project } from "./harness";
 
 const box = async (page: Page, sel: string) => (await page.locator(sel).boundingBox())!;
+
+/**
+ * finger presses the middle of the element at sel with one finger, holds it for holdMs, moves
+ * it to the point to, if given, and lifts it. Playwright's touchscreen only taps, so this sends
+ * the pointer events a finger sends (pointerType "touch") from inside the page. A finger's
+ * events go to the element it pressed, and to the element under it once a render replaces
+ * that one.
+ */
+async function finger(page: Page, sel: string, holdMs: number, to?: { x: number; y: number }): Promise<void> {
+  await page.locator(sel).evaluate(async (pressed, [holdMs, to]) => {
+    const r = pressed.getBoundingClientRect();
+    let at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    const send = (type: string) => {
+      const target = pressed.isConnected ? pressed : document.elementFromPoint(at.x, at.y) ?? document.body;
+      target.dispatchEvent(new PointerEvent(type, {
+        pointerType: "touch", pointerId: 7, isPrimary: true, button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1,
+        clientX: at.x, clientY: at.y, bubbles: true, cancelable: true, composed: true,
+      }));
+    };
+    send("pointerdown");
+    await new Promise(done => setTimeout(done, holdMs));
+    if (to) {
+      const from = at;
+      for (let step = 1; step <= 8; step++) {
+        at = { x: from.x + ((to.x - from.x) * step) / 8, y: from.y + ((to.y - from.y) * step) / 8 };
+        send("pointermove");
+        await new Promise(done => requestAnimationFrame(done));
+      }
+    }
+    send("pointerup");
+  }, [holdMs, to ?? null] as const);
+}
+
 type FakeVisualViewport = { offsetLeft: number; offsetTop: number; width: number; height: number; scale: number };
 
 async function fakeVisualViewport(page: Page, vv: FakeVisualViewport): Promise<void> {
@@ -62,6 +95,14 @@ test("#app carries the class of its width, with the bar at the bottom on a phone
 
 const LONG = Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of a description long enough that the detail scrolls in every class.`).join("\n\n");
 const MANY: FixtureIssue[] = [...SAMPLE, ...Array.from({ length: 60 }, (_, n) => ({ id: `m-${n + 1}`, title: `[m${n + 1}] Row ${n + 1}`, priority: 3, description: LONG }))];
+/**
+ * ROWS_BEFORE_REDESIGN is how many tree rows a phone showed in full before the
+ * redesign, on the screens of the phone projects, with MANY. S5.4 asks a phone
+ * to show at least as many issues per screen as those two-line rows did.
+ * Measured on dd068982^ (041e363f): a 32 px header, 34 px chips and a 48 px
+ * bar around rows 45 px high.
+ */
+const ROWS_BEFORE_REDESIGN: Record<string, number> = { "360x780": 14, "412x839": 16 };
 const MANY_CLOSED: FixtureIssue[] = [
   { id: "c-open", title: "[open] Open work", priority: 2 },
   { id: "c-progress", title: "[progress] Current work", status: "in_progress", priority: 2 },
@@ -79,6 +120,15 @@ test.describe("a long tree and a long detail", () => {
     // The row goes 80 px below the top of the list, where a shorter list still shows it.
     const rowTop = await r.evaluate(el => (el as HTMLElement).offsetTop - document.getElementById("treeList")!.offsetTop);
     await list.evaluate((el, top) => { el.scrollTop = top; }, rowTop - 80);
+    // A frame after the scroll, the rows it brought on screen trade their placeholder height for their own
+    // (content-visibility: auto, app.css) and the row moves. Playwright retries a click on a moving row with the
+    // row scrolled to the list's bottom edge, below what the shorter list after a rotation shows, so the click
+    // waits until the row holds still.
+    const still = () => r.evaluate(el => new Promise<boolean>(done => {
+      const was = JSON.stringify(el.getBoundingClientRect());
+      requestAnimationFrame(() => requestAnimationFrame(() => done(JSON.stringify(el.getBoundingClientRect()) === was)));
+    }));
+    await expect.poll(still).toBe(true);
     await r.click();
     await expect(d).toHaveAttribute("data-id", "m-30");
     // The full issue arrives after the sheet opens; its text makes the detail scroll.
@@ -119,6 +169,115 @@ test.describe("a long tree and a long detail", () => {
     await place({ width: start.height, height: start.width });
     expect(await place({ width: 390, height: 844 })).toBe("phone");
     expect(await place(start)).toBe(sizeClassOf(start.width));
+  });
+
+  // A rotation that stays in one size class redraws nothing, so the list keeps its scroll. On its side
+  // the list is shorter, and a selected row low in the upright list would end up below it with its
+  // detail still open beside it: then the list scrolls just enough to show the row (b9m-2o82).
+  test.describe("a rotation inside one size class", () => {
+    const sides = (vp: { width: number; height: number }) => {
+      const upright = { width: Math.min(vp.width, vp.height), height: Math.max(vp.width, vp.height) };
+      return { upright, side: { width: upright.height, height: upright.width } };
+    };
+    /** inList is where the row of id sits in the tree list's box: its top and bottom less the list's top and bottom. */
+    const inList = (page: Page, id: string) => row(page, id).evaluate(el => {
+      const r = el.getBoundingClientRect(), l = document.getElementById("treeList")!.getBoundingClientRect();
+      return { top: r.top - l.top, bottom: r.bottom - l.bottom };
+    });
+    /**
+     * openUpright opens the app upright with the detail of m-30 beside the list, scrolls the list to
+     * put the row's top at top(list height, row height) px below the list's top, and waits until the
+     * row holds still: rows the scroll brings on screen trade their placeholder height for their own
+     * (content-visibility: auto, app.css), which moves the rows below them.
+     */
+    const openUpright = async (page: Page, project: Project, upright: { width: number; height: number }, top: (listH: number, rowH: number) => number) => {
+      await page.setViewportSize(upright);
+      await open(page, project);
+      const r = row(page, "m-30");
+      await r.click();
+      await expect(page.locator(".detail")).toHaveAttribute("data-id", "m-30");
+      const { listH, rowH } = await r.evaluate(el => ({ listH: document.getElementById("treeList")!.clientHeight, rowH: el.getBoundingClientRect().height }));
+      await r.evaluate((el, want) => {
+        const list = document.getElementById("treeList")!;
+        list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - want;
+      }, top(listH, rowH));
+      const still = () => r.evaluate(el => new Promise<boolean>(done => {
+        const was = JSON.stringify(el.getBoundingClientRect());
+        requestAnimationFrame(() => requestAnimationFrame(() => done(JSON.stringify(el.getBoundingClientRect()) === was)));
+      }));
+      await expect.poll(still).toBe(true);
+    };
+    /** rotate turns the page, waits for the list to take its new height, and lets two frames pass so a resize observer has run. */
+    const rotate = async (page: Page, to: { width: number; height: number }) => {
+      const list = page.locator("#treeList"), was = await list.evaluate(el => el.clientHeight);
+      await page.setViewportSize(to);
+      await expect.poll(() => list.evaluate(el => el.clientHeight)).not.toBe(was);
+      await list.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    };
+
+    test("scrolls just enough to show a selected row the shorter list would hide", async ({ page, project }) => {
+      const { upright, side } = sides(page.viewportSize()!);
+      test.skip(sizeClassOf(upright.width) !== sizeClassOf(side.width), "this rotation changes the class, which redraws and brings the row back (the test above)");
+      // The whole row shows near the bottom of the upright list, in the part the list on its side lacks.
+      await openUpright(page, project, upright, (listH, rowH) => listH - rowH - 12);
+      const before = await inList(page, "m-30");
+      expect(before.top).toBeGreaterThanOrEqual(0);
+      expect(before.bottom).toBeLessThanOrEqual(0);
+      expect(before.bottom).toBeGreaterThan(-60);
+      await rotate(page, side);
+      expect(await classOn(page)).toBe(sizeClassOf(upright.width));
+      await expect(page.locator(".detail")).toHaveAttribute("data-id", "m-30");
+      await expect(page.locator("#treeRows .row.sel")).toHaveAttribute("data-id", "m-30");
+      // Just enough: the whole row shows, its bottom on the list's bottom edge.
+      await expect.poll(async () => Math.abs((await inList(page, "m-30")).bottom)).toBeLessThanOrEqual(1);
+      expect((await inList(page, "m-30")).top).toBeGreaterThanOrEqual(0);
+    });
+
+    test("keeps the list's scroll to the px while the selected row stays in view", async ({ page, project }) => {
+      const { upright, side } = sides(page.viewportSize()!);
+      test.skip(sizeClassOf(upright.width) !== sizeClassOf(side.width), "this rotation changes the class, which redraws and brings the row back (the test above)");
+      // The row sits 80 px below the top of the list, where the shorter list still shows it.
+      await openUpright(page, project, upright, () => 80);
+      const list = page.locator("#treeList"), scrolled = await list.evaluate(el => el.scrollTop);
+      expect(scrolled).toBeGreaterThan(0);
+      for (const to of [side, upright]) {
+        await rotate(page, to);
+        expect(await classOn(page)).toBe(sizeClassOf(upright.width));
+        await expect(page.locator(".detail")).toHaveAttribute("data-id", "m-30");
+        expect(await list.evaluate(el => el.scrollTop)).toBe(scrolled);
+        const at = await inList(page, "m-30");
+        expect(at.top).toBeGreaterThanOrEqual(0);
+        expect(at.bottom).toBeLessThanOrEqual(0);
+      }
+    });
+  });
+
+  // S1.1: a phone works in landscape without horizontal scroll. The page, body and #app hide
+  // their overflow (app.css), so no scroll bar would show content cut off at the side: a box
+  // whose content is wider than the box does. The chip row, the board's tab row and the wide
+  // board's grid of 240 px columns (render.ts) scroll sideways inside their pane by design, so
+  // the check stops at the pane that holds each of them.
+  test("a phone on its side fits its width: the page and every pane of each view", async ({ page, project }) => {
+    const start = page.viewportSize()!;
+    test.skip(sizeClassOf(start.width) !== "phone", "phone only");
+    const wider = () => page.evaluate(() => ["html", "body", "#app", "#hd", "#body", "#main", "#bar", ".view", "#treeList", "#bbody", ".detail", "#dbody", "#sList", "#moreList"]
+      .flatMap(sel => [...document.querySelectorAll<HTMLElement>(sel)])
+      .filter(el => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1)
+      .map(el => `${el.id ? `#${el.id}` : `${el.localName}.${el.className}`}: ${el.scrollWidth} px of content in ${el.clientWidth} px`));
+    await open(page, project);
+    await page.setViewportSize({ width: start.height, height: start.width });
+    await classOn(page);
+    await expect.poll(wider).toEqual([]);
+    // The detail opens beside the list, and its long text wraps inside the pane.
+    await row(page, "m-1").click();
+    await expect(page.locator(".detail")).toHaveAttribute("data-id", "m-1");
+    await expect.poll(() => page.locator("#dbody .md p").count()).toBeGreaterThan(10);
+    await expect.poll(wider).toEqual([]);
+    for (const view of ["board", "memory", "search", "more"]) {
+      await page.locator(`#bar [data-view="${view}"]`).click();
+      await expect(page.locator(`#bar [data-view="${view}"]`)).toHaveAttribute("aria-current", "page");
+      await expect.poll(wider, { message: `the ${view} view` }).toEqual([]);
+    }
   });
 });
 
@@ -255,13 +414,9 @@ test.describe("phone native layout", () => {
     expect(appFits).toBe(true);
     for (const b of await page.locator("#bar button").all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-    const rowBoxes = await page.locator("#treeRows .row").evaluateAll(rows => rows.map(row => {
-      const r = row.getBoundingClientRect(), bar = document.getElementById("bar")!.getBoundingClientRect();
-      return { height: r.height, visible: r.top >= 0 && r.bottom <= bar.top + 1 };
-    }));
-    expect(rowBoxes[0].height).toBeGreaterThanOrEqual(44);
-    expect(rowBoxes[0].height).toBeLessThanOrEqual(46);
-    expect(rowBoxes.filter(r => r.visible).length).toBeGreaterThanOrEqual(12);
+    const rowHeight = await row(page, "t-epic").evaluate(el => el.getBoundingClientRect().height);
+    expect(rowHeight).toBeGreaterThanOrEqual(44);
+    expect(rowHeight).toBeLessThanOrEqual(46);
 
     await row(page, "m-1").click();
     const d = page.locator(".detail");
@@ -272,6 +427,21 @@ test.describe("phone native layout", () => {
     )).toBe(true);
     await d.locator('.back[data-act="dclose"]').click();
     await expect(d).toHaveCount(0);
+  });
+
+  test("shows at least as many full rows as the two-line rows before the redesign", async ({ page, project }) => {
+    const vp = page.viewportSize()!;
+    const before = ROWS_BEFORE_REDESIGN[`${vp.width}x${vp.height}`];
+    test.skip(sizeClassOf(vp.width) !== "phone" || !before, "measured at 360x780 and 412x839");
+    await open(page, project);
+    await classOn(page);
+    // A row is content-visibility: auto, and its placeholder is taller than the row for a frame, so the count is polled.
+    const fullRows = () => page.locator("#treeRows .row").evaluateAll(rows => {
+      const list = document.getElementById("treeList")!.getBoundingClientRect(), bar = document.getElementById("bar")!.getBoundingClientRect();
+      const bottom = Math.min(list.bottom, bar.top);
+      return rows.filter(row => { const r = row.getBoundingClientRect(); return r.top >= list.top - 1 && r.bottom <= bottom + 1; }).length;
+    });
+    await expect.poll(fullRows).toBeGreaterThanOrEqual(before);
   });
 
   test("leaves the outer 24 px edge to the operating system", async ({ page, project }) => {
@@ -386,5 +556,48 @@ test.describe("tablet split view", () => {
     await page.keyboard.press("Escape");
     await expect(d).toHaveCount(0);
     expect((await box(page, "#treeList")).width).toBeGreaterThanOrEqual(app.width - railEdge - 1);
+  });
+
+  // S2.2: touch works everywhere on a tablet, where the list and the board's columns sit side by side.
+  test("a finger's tap on a row opens its issue beside the list", async ({ page, project }) => {
+    test.skip(sizeClassOf(page.viewportSize()!.width) !== "tablet", "tablet only");
+    await open(page, project);
+    const r = await box(page, '#treeRows .row[data-id="t-2"] .rc');
+    await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
+    await expect(page.locator(".detail")).toHaveAttribute("data-id", "t-2");
+    await expect.poll(async () => {
+      const list = await box(page, "#treeList"), p = await box(page, ".detail");
+      return Math.abs(p.x - (list.x + list.width)) <= 1;
+    }).toBe(true);
+    await expect(row(page, "t-2")).toBeInViewport();
+  });
+
+  test("a finger's long press marks a row and opens nothing", async ({ page, project }) => {
+    test.skip(sizeClassOf(page.viewportSize()!.width) !== "tablet", "tablet only");
+    await open(page, project);
+    await finger(page, '#treeRows .row[data-id="t-2"]', 600);
+    await expect(row(page, "t-2")).toHaveClass(/(^| )marked( |$)/);
+    await expect(page.locator('#bar [data-act="markall"]')).toContainText("1 marked");
+    await expect(page.locator(".detail")).toHaveCount(0);
+  });
+
+  test("a finger's long press lifts a card on the board, and the finger drags it into the next column", async ({ page, project }) => {
+    test.skip(sizeClassOf(page.viewportSize()!.width) !== "tablet", "tablet only");
+    await open(page, project);
+    await page.locator('#bar [data-view="board"]').click();
+    await expect(page.locator('#wboard [data-card="t-2"]')).toBeVisible();
+    // The drop point is the middle of what shows of the In progress cell in the card's lane. It
+    // keeps 40 px from the board's edges, where a drag scrolls the board (gestures.ts dragMove).
+    const to = await page.locator('#wboard [data-card="t-1"]').evaluate(card => {
+      const b = document.getElementById("wboard")!.getBoundingClientRect(), c = card.closest(".wcell")!.getBoundingClientRect();
+      const left = Math.max(c.left, b.left + 41), right = Math.min(c.right, b.right - 41);
+      const top = Math.max(c.top, b.top + 41), bottom = Math.min(c.bottom, b.bottom - 41);
+      return left < right && top < bottom ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null;
+    });
+    expect(to, "part of the In progress cell shows clear of the board's edges").not.toBeNull();
+    await finger(page, '#wboard [data-card="t-2"]', 600, to!);
+    await expect.poll(() => project.issues().find(i => i.id === "t-2")?.status).toBe("in_progress");
+    await expect(page.locator('#wboard .wcell[data-dcol="in_progress"] [data-card="t-2"]')).toBeVisible();
+    await expect(page.locator('#wboard .wcell[data-dcol="open"] [data-card="t-2"]')).toHaveCount(0);
   });
 });

@@ -11,6 +11,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/vanderheijden86/b9s/internal/bdrun"
+	"github.com/vanderheijden86/b9s/internal/bdrun/bdruntest"
 	"github.com/vanderheijden86/b9s/internal/datasource"
 	"github.com/vanderheijden86/b9s/pkg/model"
 )
@@ -188,7 +190,7 @@ func TestIssueDetailIncludesIncomingMemoryLinksForEpics(t *testing.T) {
 		t.Fatalf("incoming Memory link missing: %s", text)
 	}
 	n, _ := g.Node("sample-e")
-	detail := stripANSI(renderIssueDetail(n.Issue, nil, plainTheme(), 100, nil, nil, lines, false))
+	detail := stripANSI(renderIssueDetail(n.Issue, nil, nil, plainTheme(), 100, nil, nil, lines, false))
 	if !strings.Contains(detail, "MEMORY LINKS") {
 		t.Fatalf("section missing: %s", detail)
 	}
@@ -499,6 +501,9 @@ func TestMemoryKeyExplainsUnavailableMemoriesInOneLine(t *testing.T) {
 			}
 			t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
 			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			if c.bd != "" {
+				bdruntest.SeedMemoryProbe(t, bdrun.MemoryDialectNone)
+			}
 			m := newBulkMarkModel(t)
 			m.activeProjectPath = project
 
